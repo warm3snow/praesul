@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Interactive engine dashboards: `praesul preflight watch` / `praesul runtime watch` (also `praesul-preflight watch` / `praesul-runtime watch`) with auto-refresh, view tabs, `--interval`, `--once` and `--no-color`.
+  - Preflight views: Overview, Scans, Findings, Passports.
+  - Runtime views: Overview, Sessions, Alerts, Activity, Inventory.
+
 ## v0.4.1 — Engine production hardening
 
 ### Changed

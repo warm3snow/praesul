@@ -29,8 +29,11 @@ func (o optionList) Set(v string) error {
 }
 
 func runPreflightCLI(args []string) error {
+	if len(args) > 0 && args[0] == "watch" {
+		return runPreflightWatch(args[1:])
+	}
 	if len(args) == 0 || args[0] != "scan" {
-		return errors.New("usage: praesul preflight scan --kind <agent|mcp|skill|model|infra|bundle> --target <path|url> [flags]")
+		return errors.New("usage: praesul preflight <scan|watch> ... (scan --kind <agent|mcp|skill|model|infra|bundle> --target <path|url>)")
 	}
 	fs := flag.NewFlagSet("preflight scan", flag.ContinueOnError)
 	kind := fs.String("kind", "", "scan kind: agent|mcp|skill|model|infra|bundle")

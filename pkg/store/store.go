@@ -339,6 +339,17 @@ func (s *Store) PutPassport(p model.Passport) (model.Passport, error) {
 	return p, nil
 }
 
+// ListPassports returns passports newest first, optionally filtered by agent.
+func (s *Store) ListPassports(agentID string) []model.Passport {
+	out := []model.Passport{}
+	q := s.db.Model(&model.Passport{})
+	if agentID != "" {
+		q = q.Where("agent_id = ?", agentID)
+	}
+	_ = q.Order("issued_at DESC").Find(&out).Error
+	return out
+}
+
 // LatestPassport returns the newest passport for an agent, optionally scoped
 // to a specific version.
 func (s *Store) LatestPassport(agentID, agentVersion string) (model.Passport, bool) {

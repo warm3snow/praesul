@@ -93,7 +93,25 @@ Storage: `--db` (or `PRAESUL_DB`) accepts a SQLite path (default, pure-Go driver
 
 Point an OpenAI-compatible client at the tap proxy (`http://127.0.0.1:8088/v1`), optionally tagging requests with `X-Praesul-Session` / `X-Praesul-Agent` headers. The proxy streams responses (including SSE) to the client chunk by chunk while capturing a bounded copy, and emits `llm.request` / `llm.response` events (model, prompt, response, tool calls, token usage, latency, bytes) into the Runtime Engine; it strips internal `X-Praesul-*` headers before forwarding.
 
-### 3. Unified API
+### 3. Interactive dashboards
+
+```bash
+# Auto-refreshing terminal dashboards (q quit, r refresh, 1-4/1-5 or tab switch view)
+./bin/praesul preflight watch --db ./praesul.db
+./bin/praesul runtime watch --db ./praesul.db
+
+# Standalone engine binaries use their own default DB
+./bin/praesul-preflight watch --db ./praesul-preflight.db
+./bin/praesul-runtime watch --db ./praesul-runtime.db
+
+# One-shot snapshot (no TTY needed) or custom refresh interval
+./bin/praesul runtime watch --once --no-color
+./bin/praesul preflight watch --interval 2s
+```
+
+The Preflight dashboard shows engine counts, scans by status/kind, findings by severity/engine, top rules, scan runs, findings and passports. The Runtime dashboard shows sessions (active/shadow), events by kind, alerts by severity/status/rule, top risk sessions, top commands/paths/domains/tools, activity analysis and inventory. Both read directly from the configured store, so they work while an engine is running against the same SQLite/PostgreSQL database. Flags: `--db`, `--interval`, `--once`, `--no-color`.
+
+### 4. Unified API
 
 ```bash
 TOKEN=... # optional bearer token

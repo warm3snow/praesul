@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/warm3snow/praesul/pkg/core/api"
+	"github.com/warm3snow/praesul/pkg/core/watch"
 	"github.com/warm3snow/praesul/pkg/runtime"
 	agentrun "github.com/warm3snow/praesul/pkg/runtime/agent"
 	"github.com/warm3snow/praesul/pkg/runtime/detect"
@@ -25,6 +26,12 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "watch" {
+		if err := watch.RunRuntimeCommand(os.Args[2:], "./praesul-runtime.db"); err != nil {
+			log.Fatalf("watch: %v", err)
+		}
+		return
+	}
 	fs := flag.NewFlagSet("praesul-runtime", flag.ContinueOnError)
 	listen := fs.String("listen", ":8090", "HTTP listen address (standalone mode)")
 	coreURL := fs.String("core-url", "", "forward events to a remote core ingest endpoint instead of running locally")

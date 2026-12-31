@@ -23,6 +23,15 @@ Flags:
 | `--fail-on` | Exit non-zero on `reject` (default), `conditional`, or `none` |
 | `-option key=value` | Scanner option, repeatable (e.g. `-option model=gpt-4o -option api_key=...`) |
 
+## Interactive dashboard
+
+```bash
+praesul preflight watch [--db <dsn>] [--interval 1s] [--once] [--no-color]
+praesul-preflight watch [--db <dsn>] [--interval 1s] [--once] [--no-color]
+```
+
+Reads directly from the store and refreshes until you press `q` (or Ctrl-C). Keys: `r` refresh now, `1`-`4` or `tab` switch views (Overview, Scans, Findings, Passports). The Overview shows engine counts, scans by status/kind, findings by severity/engine, passport verdicts and top rules; the other tabs list scan runs, findings and passports. Use `--once` for a one-shot snapshot (colors are automatically disabled when stdout is not a TTY).
+
 ## Async scans and limits
 
 `POST /api/v1/preflight/scans?async=true` (and `/agents/{id}/preflight?async=true`) queues a scan and returns `202` with the queued `ScanRun`; poll `GET /api/v1/preflight/scans/{id}` for status/findings. The engine runs a bounded worker pool (`--scan-workers`, default 2; `--scan-queue`, default 64) with a per-scan timeout (`--scan-timeout`, default 5m). A full queue returns `503` and records a failed run. Credentials in scan `options` (api_key, token, secret, password, authorization, cookie, credential) are redacted to `***` before the `ScanRun` is persisted or returned.

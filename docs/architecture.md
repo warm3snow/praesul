@@ -19,6 +19,7 @@ pkg/model                Unified data model (agents, versions, scans, findings, 
                          sessions, events, alerts, approvals, evidence, inventory)
 pkg/store                GORM store: SQLite (dev/tests, pure-Go) / PostgreSQL (prod)
 pkg/core/api             HTTP control plane (agents, preflight, runtime, approvals, metrics)
+pkg/core/watch           Interactive terminal dashboards for both engines (Preflight/Runtime watch)
 pkg/preflight            Engine orchestration, admission gate, SARIF
   ├── agent              Black-box red-team scanner (OpenAI-compatible API)
   ├── mcp                MCP config/source/live-server scanner

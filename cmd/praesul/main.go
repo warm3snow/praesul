@@ -2,6 +2,8 @@
 //
 //	praesul serve                 run Core API + Preflight Engine + Runtime Engine
 //	praesul preflight scan ...    run a preflight scan from the CLI (JSON/SARIF)
+//	praesul preflight watch ...   interactive Preflight Engine dashboard
+//	praesul runtime watch ...     interactive Runtime Engine dashboard
 //	praesul version               print version
 package main
 
@@ -23,6 +25,8 @@ func main() {
 		err = runServe(os.Args[2:])
 	case "preflight":
 		err = runPreflightCLI(os.Args[2:])
+	case "runtime":
+		err = runRuntimeCLI(os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Printf("praesul %s — %s\n", version.Version, version.Tagline)
 	case "help", "--help", "-h":
@@ -44,6 +48,8 @@ Preflight before launch. Runtime in production.
 Usage:
   praesul serve [flags]                  Start the all-in-one control plane
   praesul preflight scan [flags]         Run a Preflight scan (agent|mcp|skill|model|infra|bundle)
+  praesul preflight watch [flags]        Interactive Preflight Engine dashboard
+  praesul runtime watch [flags]          Interactive Runtime Engine dashboard
   praesul version                        Print version
 
 Run "praesul serve --help" or "praesul preflight scan --help" for flags.

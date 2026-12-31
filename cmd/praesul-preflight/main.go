@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/warm3snow/praesul/pkg/core/api"
+	"github.com/warm3snow/praesul/pkg/core/watch"
 	"github.com/warm3snow/praesul/pkg/preflight"
 	"github.com/warm3snow/praesul/pkg/preflight/admission"
 	"github.com/warm3snow/praesul/pkg/store"
@@ -22,6 +23,12 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "watch" {
+		if err := watch.RunPreflightCommand(os.Args[2:], "./praesul-preflight.db"); err != nil {
+			log.Fatalf("watch: %v", err)
+		}
+		return
+	}
 	fs := flag.NewFlagSet("praesul-preflight", flag.ContinueOnError)
 	listen := fs.String("listen", ":8081", "HTTP listen address")
 	dbDSN := fs.String("db", envOr("PRAESUL_DB", "./praesul-preflight.db"), "storage DSN: SQLite path (empty for in-memory) or postgres:// URL")

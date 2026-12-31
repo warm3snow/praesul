@@ -159,6 +159,15 @@ Options: `--interval` (process poll, default 1s), `--rules`, `--response-policy`
 
 When forwarding with `--core-url`, undelivered batches are spooled to disk (`--spool-dir`, default OS temp dir) as a bounded FIFO (`--spool-max-files`, default 1000) and replayed on recovery. The standalone runtime API exposes engine counters on `/metrics` (`praesul_runtime_*`).
 
+## Interactive dashboard
+
+```bash
+praesul runtime watch [--db <dsn>] [--interval 1s] [--once] [--no-color]
+praesul-runtime watch [--db <dsn>] [--interval 1s] [--once] [--no-color]
+```
+
+Reads directly from the store and refreshes until you press `q` (or Ctrl-C). Keys: `r` refresh now, `1`-`5` or `tab` switch views (Overview, Sessions, Alerts, Activity, Inventory). Panels include session counts (active/shadow), events by kind (sampled from the latest 2000 events), alerts by severity/status/rule, top risk sessions, top commands/paths/domains/tools, inventory entries and pending approvals. Use `--once` for a one-shot snapshot (colors are automatically disabled when stdout is not a TTY).
+
 ## API summary
 
 | Endpoint | Description |
