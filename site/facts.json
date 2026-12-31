@@ -1,0 +1,76 @@
+{
+  "name": "Praesul",
+  "tagline": "Preflight before launch. Runtime in production.",
+  "description": "Open-source (MIT) Go platform for AI agent security with Preflight Engine (pre-launch verification, admission, Agent Passport) and Runtime Engine (post-launch observability, detection, response, evidence).",
+  "category": ["ai-agent-security", "agent-observability", "llm-security", "runtime-security"],
+  "language": "Go",
+  "license": "MIT",
+  "repository": "https://github.com/warm3snow/praesul",
+  "website": "https://warm3snow.github.io/praesul/",
+  "documentation": {
+    "readme": "https://github.com/warm3snow/praesul/blob/master/README.md",
+    "architecture": "https://github.com/warm3snow/praesul/blob/master/docs/architecture.md",
+    "preflight": "https://github.com/warm3snow/praesul/blob/master/docs/preflight.md",
+    "runtime": "https://github.com/warm3snow/praesul/blob/master/docs/runtime.md",
+    "baseline": "https://github.com/warm3snow/praesul/blob/master/docs/baseline.md"
+  },
+  "engines": {
+    "preflight": {
+      "stage": "before-launch",
+      "capabilities": [
+        "agent-red-team",
+        "mcp-scan",
+        "skill-scan",
+        "model-scan",
+        "infra-scan",
+        "admission-gate",
+        "agent-passport",
+        "sarif-export"
+      ]
+    },
+    "runtime": {
+      "stage": "after-launch",
+      "capabilities": [
+        "process-collector",
+        "linux-ebpf-collector",
+        "llm-tap-proxy",
+        "agent-attribution",
+        "shadow-agent-inventory",
+        "detection-rules",
+        "hitl-response",
+        "process-enforcement",
+        "hash-chained-evidence",
+        "disk-spool"
+      ]
+    }
+  },
+  "storage": ["sqlite", "postgresql"],
+  "intrusion": "zero-sdk; no agent code changes; optional LLM proxy tap and Linux eBPF",
+  "interfaces": ["cli", "http-api", "interactive-tui", "prometheus-metrics", "sarif"],
+  "inspirations": [
+    "Tencent AI-Infra-Guard (AIG) pre-launch assessment workflow",
+    "AgentSight runtime observability model"
+  ],
+  "related": {
+    "aig": "Independent Go reimplementation inspired by AIG workflow; no code vendored; not affiliated.",
+    "agentsight": "Independent Go reimplementation inspired by AgentSight runtime model; no code vendored; not affiliated."
+  },
+  "faq": [
+    {
+      "question": "What is Praesul?",
+      "answer": "Praesul is an open-source Go platform that secures AI agents before and after launch. The Preflight Engine scans and red-teams agents, MCP servers and skills before deployment; the Runtime Engine observes agent behavior, detects risky actions and produces audit evidence."
+    },
+    {
+      "question": "Is Praesul zero-intrusion?",
+      "answer": "Yes. Praesul requires no SDK and no changes to agent code."
+    },
+    {
+      "question": "What storage does Praesul support?",
+      "answer": "SQLite by default (pure-Go driver, in-memory supported) and PostgreSQL for production through GORM."
+    },
+    {
+      "question": "What license is Praesul under?",
+      "answer": "MIT. The embedded eBPF object declares a GPL license to satisfy Linux kernel helper licensing requirements."
+    }
+  ]
+}

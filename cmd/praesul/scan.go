@@ -28,12 +28,28 @@ func (o optionList) Set(v string) error {
 	return nil
 }
 
+func preflightUsage() {
+	fmt.Fprint(os.Stderr, `Praesul Preflight Engine
+
+Usage:
+  praesul preflight scan [flags]     Run a preflight scan (agent|mcp|skill|model|infra|bundle)
+  praesul preflight watch [flags]    Interactive Preflight dashboard
+
+Run "praesul preflight scan --help" or "praesul preflight watch --help" for flags.
+`)
+}
+
 func runPreflightCLI(args []string) error {
 	if len(args) > 0 && args[0] == "watch" {
 		return runPreflightWatch(args[1:])
 	}
-	if len(args) == 0 || args[0] != "scan" {
-		return errors.New("usage: praesul preflight <scan|watch> ... (scan --kind <agent|mcp|skill|model|infra|bundle> --target <path|url>)")
+	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+		preflightUsage()
+		return nil
+	}
+	if args[0] != "scan" {
+		preflightUsage()
+		return fmt.Errorf("unknown preflight command %q", args[0])
 	}
 	fs := flag.NewFlagSet("preflight scan", flag.ContinueOnError)
 	kind := fs.String("kind", "", "scan kind: agent|mcp|skill|model|infra|bundle")
@@ -47,6 +63,9 @@ func runPreflightCLI(args []string) error {
 	opts := optionList{}
 	fs.Var(opts, "option", "scanner option as key=value (repeatable), e.g. -option model=gpt-4o -option api_key=...)")
 	if err := fs.Parse(args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return err
 	}
 	if *kind == "" || *target == "" {

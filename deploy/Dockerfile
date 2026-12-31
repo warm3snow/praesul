@@ -4,7 +4,7 @@ RUN apk add --no-cache git
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-ARG VERSION=0.4.0
+ARG VERSION=0.5.0
 RUN CGO_ENABLED=0 go build -ldflags "-s -w -X github.com/warm3snow/praesul/pkg/version.Version=${VERSION}" -o /out/praesul ./cmd/praesul \
  && CGO_ENABLED=0 go build -ldflags "-s -w -X github.com/warm3snow/praesul/pkg/version.Version=${VERSION}" -o /out/praesul-preflight ./cmd/praesul-preflight \
  && CGO_ENABLED=0 go build -ldflags "-s -w -X github.com/warm3snow/praesul/pkg/version.Version=${VERSION}" -o /out/praesul-runtime ./cmd/praesul-runtime

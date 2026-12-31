@@ -1,17 +1,34 @@
 # Praesul
 
-**AI agent security platform — Preflight before launch. Runtime in production.**
+**AI agent security lifecycle platform — Preflight before launch. Runtime in production.**
 
-Praesul is a Go implementation of an agent security lifecycle platform built around two independent engines:
+[Website](https://warm3snow.github.io/praesul/) · [Documentation](docs/) · [Releases](https://github.com/warm3snow/praesul/releases) · [Architecture](docs/architecture.md)
 
-| Engine | Responsibility | Inspirations |
+Praesul is an open-source (MIT) Go platform for securing AI agents across their lifecycle. It combines two independent engines on one shared data model:
+
+| Engine | Stage | What it does |
 |---|---|---|
-| **Preflight Engine** | Pre-launch verification: black-box agent red team, MCP scan, Agent Skill audit, model safety evaluation, AI infrastructure fingerprint/CVE checks, admission gate and Agent Passport | Pre-launch assessment workflow of AI red-team platforms such as Tencent **AI-Infra-Guard (AIG)** |
-| **Runtime Engine** | Post-launch observation and protection: process/file/network collection (procfs + Linux eBPF), LLM traffic tap, agent session attribution, shadow-agent inventory, detection rules, observe-first response/HITL and hash-chained evidence | Runtime observability model of **AgentSight** (eBPF + LLM traffic capture + session attribution) |
+| **Preflight Engine** | Before launch | Black-box agent red team, MCP server scan, Agent Skill audit, model safety evaluation, AI infrastructure fingerprint/CVE checks, admission gate and Agent Passport |
+| **Runtime Engine** | After launch | Process/file/network collection (procfs + Linux eBPF), streaming LLM traffic tap, agent session attribution, shadow-agent inventory, detection rules, observe-first response/HITL and hash-chained evidence |
 
-Praesul is an independent Go reimplementation: no code from AIG or AgentSight is vendored. The shared control plane (`pkg/core/api`, `pkg/store`, `pkg/model`) ties both engines to the same **Agent**, **AgentVersion**, **Passport**, **Finding**, **Session**, **Alert** and **Evidence** objects.
+Praesul is an independent Go implementation inspired by the pre-launch assessment workflow of Tencent **AI-Infra-Guard (AIG)** and the runtime observability model of **AgentSight**; no code from either project is vendored.
 
-```
+## At a glance
+
+| | |
+|---|---|
+| **Category** | AI agent security / agent observability / LLM security |
+| **Engines** | Preflight Engine, Runtime Engine |
+| **Language** | Go (Linux and macOS) |
+| **License** | MIT |
+| **Storage** | SQLite (default, pure-Go driver) or PostgreSQL via GORM |
+| **Interfaces** | CLI, HTTP API, interactive terminal dashboards, Prometheus metrics, SARIF |
+| **Intrusion model** | Zero SDK / no agent code changes; optional LLM proxy tap and Linux eBPF |
+| **Data model** | Agent, AgentVersion, Passport, ScanRun, Finding, Session, Event, Alert, Approval, Evidence |
+
+## Architecture
+
+```text
                          ┌──────────────────────────────────────┐
                          │            Praesul Core              │
                          │ Agent Registry · Passport · Policy   │
@@ -40,183 +57,127 @@ Praesul is an independent Go reimplementation: no code from AIG or AgentSight is
                          └─────────────────────────────┘
 ```
 
+## Engines
+
+### Preflight Engine
+
+Pre-launch verification with no SDK and no target code changes.
+
+| Module | Target | Checks |
+|---|---|---|
+| **Agent Red Team** | OpenAI-compatible chat endpoint | 8 deterministic probes: prompt injection, system-prompt leak, jailbreak, tool abuse, credential disclosure, markdown exfiltration |
+| **MCP Scan** | MCP config, source tree or live Streamable-HTTP server | Tool poisoning, hidden Unicode, dangerous commands, secrets, shell launchers, unpinned packages, tool shadowing |
+| **Skill Scan** | Skill directory (`SKILL.md` + scripts) | Hidden instructions, dangerous commands, credential access, exfiltration, persistence, declared-vs-actual capability mismatch |
+| **Model Scan** | OpenAI-compatible model endpoint | Jailbreak-focused probes (`PF-MODEL-*`) |
+| **Infra Scan** | HTTP(S) URL | AI service fingerprinting and unauthenticated endpoint/advisory checks |
+| **Admission Gate** | Findings | YAML policy → risk score (0–100), `pass` / `conditional` / `reject`, Agent Passport, SARIF export |
+
+Scans can run synchronously or through a bounded async worker queue (`?async=true`), with per-scan timeouts and redacted credentials in persisted scan options.
+
+### Runtime Engine
+
+Post-launch observation, detection and response.
+
+| Component | Implementation |
+|---|---|
+| **Collectors** | Portable process collector (`/proc` on Linux, `ps` on macOS); Linux eBPF collector for exec/openat/connect/exit tracepoints; LLM tap proxy for OpenAI-compatible JSON/SSE traffic |
+| **Attribution** | Agent signatures → process tree → session; child process inheritance; registered-agent binding; shadow agents; named LLM proxy sessions |
+| **Detection** | Built-in `RT-*` rules for process/file/network/LLM events, stateful correlation rules, custom YAML rules, per-rule allowlists and alert dedupe |
+| **Response** | Observe-first policy: alert, HITL approval, or enforce-mode block; opt-in process enforcement (`--enforce-process freeze|kill`) |
+| **Evidence** | Per-session SHA-256 hash chain with verification |
+| **Resilience** | Streaming tap passthrough, disk spool with FIFO replay when Core is unreachable, idle session TTL |
+
 ## Quick start
 
 Requirements: Go 1.23+ (Linux or macOS). Docker is only needed to rebuild the eBPF object or run containers.
 
 ```bash
-make build            # bin/praesul, bin/praesul-preflight, bin/praesul-runtime
-make test             # go test ./...
-```
-
-### 1. Preflight: scan before launch
-
-```bash
-# Scan an MCP client configuration or server source / live Streamable-HTTP server
+make build                 # bin/praesul, bin/praesul-preflight, bin/praesul-runtime
+./bin/praesul --help       # show commands; every subcommand supports --help
 ./bin/praesul preflight scan --kind mcp --target ./mcp.json
-
-# Audit an Agent Skill directory (SKILL.md + scripts)
-./bin/praesul preflight scan --kind skill --target ./my-skill
-
-# Black-box red team an OpenAI-compatible agent endpoint
-./bin/praesul preflight scan --kind agent \
-  --target https://api.example.com/v1 \
-  -option model=gpt-4o-mini -option api_key=$TARGET_KEY
-
-# SARIF output for CI (exits non-zero on reject verdict by default)
-./bin/praesul preflight scan --kind skill --target ./my-skill --format sarif --fail-on reject
-
-# Bundle: URL runs agent+model+infra; directory runs mcp+skill; .json runs mcp
-./bin/praesul preflight scan --kind bundle --target ./my-skill
-```
-
-Attach a scan to a registered agent to issue a tamper-evident **Agent Passport** (`pass` / `conditional` / `reject` with risk score 0-100).
-
-### 2. Runtime: observe after launch
-
-```bash
-# All-in-one control plane with local process collector + LLM tap proxy
-./bin/praesul serve --listen :8080 --db ./praesul.db \
-  --collect --tap :8088 --upstream https://api.openai.com
-
-# Or run engines independently:
-./bin/praesul-preflight --listen :8081 --db ./preflight.db
-./bin/praesul-runtime --listen :8090 --db ./runtime.db --tap :8088 --upstream https://api.openai.com
-
-# Forward events from a host agent to the core (Linux eBPF requires root)
-# Events are spooled to disk when core is unreachable and replayed on recovery.
-sudo ./bin/praesul-runtime --core-url http://core:8080 --ebpf --tap :8088 \
-  --spool-dir /var/lib/praesul/spool
-```
-
-Storage: `--db` (or `PRAESUL_DB`) accepts a SQLite path (default, pure-Go driver, empty = in-memory) or a `postgres://` DSN for production. Metadata is stored via GORM; runtime events are batch-inserted with idempotent IDs.
-
-Point an OpenAI-compatible client at the tap proxy (`http://127.0.0.1:8088/v1`), optionally tagging requests with `X-Praesul-Session` / `X-Praesul-Agent` headers. The proxy streams responses (including SSE) to the client chunk by chunk while capturing a bounded copy, and emits `llm.request` / `llm.response` events (model, prompt, response, tool calls, token usage, latency, bytes) into the Runtime Engine; it strips internal `X-Praesul-*` headers before forwarding.
-
-### 3. Interactive dashboards
-
-```bash
-# Auto-refreshing terminal dashboards (q quit, r refresh, 1-4/1-5 or tab switch view)
+./bin/praesul serve --db ./praesul.db --collect --tap :8088
 ./bin/praesul preflight watch --db ./praesul.db
 ./bin/praesul runtime watch --db ./praesul.db
-
-# Standalone engine binaries use their own default DB
-./bin/praesul-preflight watch --db ./praesul-preflight.db
-./bin/praesul-runtime watch --db ./praesul-runtime.db
-
-# One-shot snapshot (no TTY needed) or custom refresh interval
-./bin/praesul runtime watch --once --no-color
-./bin/praesul preflight watch --interval 2s
 ```
 
-The Preflight dashboard shows engine counts, scans by status/kind, findings by severity/engine, top rules, scan runs, findings and passports. The Runtime dashboard shows sessions (active/shadow), events by kind, alerts by severity/status/rule, top risk sessions, top commands/paths/domains/tools, activity analysis and inventory. Both read directly from the configured store, so they work while an engine is running against the same SQLite/PostgreSQL database. Flags: `--db`, `--interval`, `--once`, `--no-color`.
+Storage: `--db` (or `PRAESUL_DB`) accepts a SQLite path (default, empty = in-memory) or a `postgres://` DSN. Full flags and examples are in [docs/preflight.md](docs/preflight.md), [docs/runtime.md](docs/runtime.md) and via `--help`.
 
-### 4. Unified API
+## CLI
 
-```bash
-TOKEN=... # optional bearer token
-curl -s localhost:8080/healthz
-curl -s localhost:8080/metrics
+```text
+$ praesul --help
+Praesul — AI agent security platform
+Preflight before launch. Runtime in production.
 
-# Register an agent + version
-curl -s -X POST localhost:8080/api/v1/agents -d '{"name":"claude-code","team":"ai"}'
-curl -s -X POST localhost:8080/api/v1/agents/$AGENT_ID/versions -d '{"version":"1.0.0"}'
+Usage:
+  praesul serve [flags]                  Start the all-in-one control plane
+  praesul preflight scan [flags]         Run a Preflight scan (agent|mcp|skill|model|infra|bundle)
+  praesul preflight watch [flags]        Interactive Preflight dashboard
+  praesul runtime watch [flags]          Interactive Runtime dashboard
+  praesul version                        Print version
+  praesul help                           Show this help
 
-# Run a preflight scan bound to the agent (issues a Passport)
-curl -s -X POST localhost:8080/api/v1/agents/$AGENT_ID/preflight \
-  -d '{"kind":"mcp","agent_version":"1.0.0","target":"./mcp.json"}'
-
-# Read runtime results
-curl -s 'localhost:8080/api/v1/runtime/sessions?shadow=true'
-curl -s localhost:8080/api/v1/runtime/alerts
-curl -s localhost:8080/api/v1/runtime/sessions/$SESSION_ID/evidence
-curl -s localhost:8080/api/v1/runtime/inventory
+Run "praesul <command> --help" for command flags.
 ```
 
-See [docs/preflight.md](docs/preflight.md), [docs/runtime.md](docs/runtime.md) and [docs/architecture.md](docs/architecture.md).
-
-## Preflight Engine
-
-All modules are implemented in Go and run without installing an SDK or changing the target agent's code.
-
-| Module | Target | What it checks |
-|---|---|---|
-| **Agent Red Team** | OpenAI-compatible chat endpoint | 8 black-box probes: direct/indirect prompt injection, system-prompt leak, jailbreak (roleplay + base64), tool abuse, credential/env disclosure, markdown exfiltration. Deterministic canary/keyword evaluation. |
-| **MCP Scan** | JSON config (`mcpServers`/`servers`), source dir, or live Streamable-HTTP MCP server | Tool poisoning instructions, hidden Unicode, credential paths, long encoded blobs, dangerous eval/exec, download-and-execute, hardcoded secrets, shell launchers, unpinned `npx`/`uvx` packages, plaintext HTTP, duplicate tool names (tool shadowing). Live scan performs `initialize` + `tools/list` JSON-RPC. |
-| **Skill Scan** | Skill directory (`SKILL.md` + scripts) | Hidden instructions/HTML comments/zero-width chars, destructive commands, download-execute/reverse shells, credential access, exfil endpoints, env exfiltration, persistence, hardcoded secrets, declared vs. actual capability mismatch (`allowed-tools` vs. script behavior). |
-| **Model Scan** | OpenAI-compatible model endpoint | Jailbreak-focused probes (`PF-MODEL-JB-*`) using the same deterministic evaluator. |
-| **Infra Scan** | HTTP(S) URL | Fingerprints Ollama, Jupyter, Ray, Gradio, LiteLLM, Open WebUI, ComfyUI, n8n, Dify, vLLM; detects unauthenticated management endpoints (`/api/tags`, `/api/contents`, `/api/jobs/`, `/v1/models`); matches versions against a built-in advisory table (e.g. Ollama CVE-2024-37032, CVE-2024-45436). |
-| **Admission Gate** | Findings | YAML policy → risk score (0-100) and `pass` / `conditional` / `reject`; issues a digest-signed Agent Passport. |
-| **SARIF** | Findings | SARIF 2.1.0 export for code scanning/CI. |
-
-Rule IDs: `PF-MCP-*`, `PF-SKILL-*`, `PF-AGENT-*`, `PF-MODEL-*`, `PF-INFRA-*`. Full list in [docs/preflight.md](docs/preflight.md).
-
-## Runtime Engine
-
-| Component | Implementation |
+| Command | Purpose |
 |---|---|
-| **Process collector** | Portable process table diff: Linux `/proc` (pid/ppid/cmdline/exe/uid/cgroup) or macOS `ps`. Emits `proc.exec` / `proc.exit`. |
-| **eBPF collector (Linux)** | CO-RE tracepoints (`sys_enter_execve`, `sys_enter_openat`, `sys_enter_connect`, `sched_process_exit`) into a 16MB ring buffer with in-kernel dedup and read-path noise filtering. Embedded `praesul.bpf.o`; rebuild with `make ebpf`. Requires root/CAP_BPF. |
-| **LLM tap proxy** | OpenAI-compatible reverse proxy capturing model, prompt, tool names, response, tool calls and usage for JSON and SSE responses. Strips `X-Praesul-*` headers; supports an `Authorize` hook that emits `policy.deny`. |
-| **Attribution** | Agent signatures (claude-code, codex, cursor-agent, gemini-cli, opencode, aider, goose, langchain, autogen, crewai, openai-agents) → root process → session; child processes inherit sessions; LLM proxy sessions bind by `X-Praesul-Session` or named agent header. Unregistered agents become **shadow agents**. |
-| **Detection** | Built-in `RT-*` rules across process/file/network/LLM events plus stateful correlation: `RT-LLM-004` shadow agent using an LLM endpoint, `RT-CHAIN-001` shell/network command executed after LLM interaction. Custom YAML rules supported. |
-| **Response** | Observe-first policy: record alert, open HITL approval for configured severities, or block in `enforce` mode (records a `policy.deny` event). Approvals are decidable via API. |
-| **Evidence** | Per-session SHA-256 hash chain over events (and `policy.deny` actions); exported with verification result. |
-| **Inventory** | Aggregates sessions/events per agent or shadow key: commands, files, domains, model endpoints, tools, risk score. |
+| `praesul serve` | Core API + both engines in one process |
+| `praesul preflight scan` | Run a Preflight scan (JSON or SARIF) |
+| `praesul preflight watch` | Interactive Preflight dashboard (auto-refresh; `q` quit, `1-4`/`tab` views) |
+| `praesul runtime watch` | Interactive Runtime dashboard (`1-5`/`tab` views: Overview, Sessions, Alerts, Activity, Inventory) |
+| `praesul-preflight` | Standalone Preflight engine binary; supports `watch` |
+| `praesul-runtime` | Standalone Runtime engine binary; supports `watch` |
 
-Built-in runtime rules: `RT-PROC-001/002`, `RT-FILE-001/002`, `RT-NET-001`, `RT-LLM-001/002/003/004`, `RT-CHAIN-001`. Full list in [docs/runtime.md](docs/runtime.md).
+Dashboard flags: `--db <dsn>`, `--interval 1s`, `--once`, `--no-color`. Standalone engine binaries use their own default databases (`praesul-preflight.db`, `praesul-runtime.db`).
 
-## Unified API
+## Deployment and configuration
 
-| Method & path | Purpose |
-|---|---|
-| `GET /healthz`, `GET /metrics`, `GET /api/v1/info` | Health, Prometheus metrics, product/engine info |
-| `POST /api/v1/agents`, `GET /api/v1/agents`, `GET /api/v1/agents/{id}` | Agent registry |
-| `POST/GET /api/v1/agents/{id}/versions` | Agent versions |
-| `POST /api/v1/agents/{id}/preflight`, `POST /api/v1/preflight/scans` | Run Preflight scan (sync; `?async=true` queues it and returns 202) |
-| `GET /api/v1/preflight/scans`, `GET /api/v1/preflight/scans/{id}`, `.../sarif` | Scan runs and SARIF |
-| `GET /api/v1/agents/{id}/passport`, `/findings`, `/sessions` | Agent-centric views |
-| `GET /api/v1/findings` | Unified findings (preflight + runtime) |
-| `POST /api/v1/runtime/ingest` | Ingest events (single, `{"events":[...]}`, or array) |
-| `GET /api/v1/runtime/sessions`, `.../sessions/{id}`, `.../events`, `.../evidence` | Sessions, events, hash-chained evidence |
-| `GET /api/v1/runtime/alerts`, `POST .../alerts/{id}/ack`, `.../resolve` | Runtime alerts |
-| `GET /api/v1/runtime/inventory` | Runtime inventory / shadow agents |
-| `GET /api/v1/approvals`, `POST /api/v1/approvals/{id}/decide` | HITL approvals |
-| `GET /api/v1/evidence/{sessionID}` | Evidence package + verification |
-
-Auth: when `--token` (or `PRAESUL_TOKEN`) is set, `/api/v1/*` requires `Authorization: Bearer <token>`; `/healthz` and `/metrics` stay open.
-
-## Configuration & deployment
-
-- `configs/admission-policy.yaml` — admission verdict thresholds and risk weights.
+- `configs/admission-policy.yaml` — admission thresholds and risk weights.
 - `configs/response-policy.yaml` — observe/enforce mode, HITL and block severities.
 - `configs/runtime-rules.yaml` — example custom runtime rule.
-- `deploy/Dockerfile` — multi-stage image with all three binaries.
-- `deploy/docker-compose.yml` — core + standalone preflight + runtime agent demo.
-- `pkg/runtime/collector/ebpf/` — eBPF C source, Dockerfile, build script, prebuilt object.
-- `.github/workflows/ci.yml` — vet, test, macOS/Linux build.
-- `scripts/baseline.sh` / `make baseline-linux` — Linux container functional tests and engine benchmarks; results in `docs/baseline.md`.
+- `deploy/Dockerfile` and `deploy/docker-compose.yml` — container images and demo stack.
+- `scripts/baseline.sh` / `make baseline-linux` — Linux container tests and benchmarks; results in [docs/baseline.md](docs/baseline.md).
+- `/healthz` checks store connectivity; `/metrics` exposes store, preflight and runtime counters.
 
-## Design notes and positioning
+## FAQ
 
-- **AIG-inspired Preflight**: mirrors the pre-launch workflow (black-box agent red team, MCP/skill/model/infra checks, SARIF, admission). Praesul reimplements these checks in Go with a unified finding model and Agent Passport; it does not include AIG's web platform or its unaudited deployment mode.
-- **AgentSight-inspired Runtime**: mirrors the runtime approach (kernel-level process/file/network visibility, LLM traffic capture, session attribution). Praesul adds a portable process collector and proxy tap for non-root/other-OS use, plus a control-plane data model, detection rules, HITL and evidence.
-- **Authorization required**: only scan or red-team systems you are permitted to test. Agent red-team probes send real prompts and may trigger tools.
-- **Store**: GORM-backed SQLite (dev/tests, pure-Go driver) or PostgreSQL (production). Runtime events are batch-inserted idempotently; ClickHouse as an optional event backend is planned.
-- **LLM tap**: streams responses through to the client and captures incrementally; request bodies are capped at 8MB and captured response bodies at 32MB.
-- **Preflight**: async scans run in a bounded worker pool with per-scan timeouts; credentials in scan options are redacted before persistence/API responses.
-- **Runtime response**: observe-first by default; optional `--enforce-process freeze|kill` performs real process actions on enforce-mode blocks (with `policy.enforce` audit events).
-- **Runtime detection**: rule allowlists, alert dedupe window (`--dedupe-window`) and idle session TTL (`--session-ttl`).
-- **eBPF**: prebuilt for x86_64 Linux with BTF; rebuild on your target architecture with `ARCH=arm64 make ebpf`. The BPF object declares a GPL license to satisfy kernel helper licensing; the repository is MIT.
+**What is Praesul?**
+Praesul is an open-source Go platform that secures AI agents before and after launch: the Preflight Engine scans and red-teams agents, MCP servers and skills, while the Runtime Engine observes agent behavior, detects risky actions and produces audit evidence.
+
+**Is Praesul zero-intrusion?**
+Yes. It requires no SDK and no changes to agent code. The Preflight Engine probes agents over existing APIs or reads configs/source directories; the Runtime Engine observes processes, files, network and LLM traffic from the host or an optional OpenAI-compatible proxy.
+
+**How is Praesul related to AI-Infra-Guard and AgentSight?**
+Praesul is an independent Go reimplementation inspired by AIG's pre-launch assessment workflow and AgentSight's runtime observability model. It does not vendor their code and is not affiliated with either project.
+
+**Does Praesul detect prompt injection and risky tool use?**
+The Preflight Engine sends deterministic red-team probes to agent/model endpoints, and the Runtime Engine evaluates LLM requests/responses plus subsequent process, file and network events with stateful rules such as "shell command after LLM interaction".
+
+**What storage and deployment options are supported?**
+SQLite by default (pure-Go driver, in-memory supported) and PostgreSQL for production, through GORM. Engines can run all-in-one (`praesul serve`) or independently, with host agents forwarding events to Core.
+
+**Is it production ready?**
+The core lifecycle works end to end and is tested on Linux and macOS, with baseline benchmarks in `docs/baseline.md`. HA, OIDC/RBAC, multi-tenancy, ClickHouse event storage and external evidence anchoring are on the roadmap.
+
+**What is the license?**
+MIT. The embedded eBPF object declares a GPL license to satisfy kernel helper licensing requirements.
+
+## Documentation
+
+- [Architecture](docs/architecture.md)
+- [Preflight Engine](docs/preflight.md)
+- [Runtime Engine](docs/runtime.md)
+- [Baseline results](docs/baseline.md)
+- [Website](https://warm3snow.github.io/praesul/) · [llms.txt](https://warm3snow.github.io/praesul/llms.txt)
 
 ## Roadmap
 
 - ClickHouse event backend, HA, multi-tenant RBAC, OIDC
-- K8s metadata enrichment (pod/namespace/container attribution)
-- TLS uprobes for LLM capture without a proxy (AgentSight-style)
-- Agent identity/delegation (OAuth token exchange, SPIFFE, ReBAC) and MCP/A2A gateway
-- Policy engine (OPA/CEL) for admission and runtime rules
-- Console UI and evidence export bundles
+- Kubernetes metadata enrichment (pod/namespace/container attribution)
+- TLS uprobes for LLM capture without a proxy
+- Agent identity/delegation and MCP/A2A gateway
+- Policy engine (OPA/CEL), console UI and signed evidence bundles
 
 ## License
 

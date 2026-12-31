@@ -1,0 +1,19 @@
+# Praesul
+
+> Praesul is an open-source (MIT) Go platform for AI agent security with two independent engines: Preflight Engine (pre-launch red team, MCP/Skill/model/infra scans, admission, Agent Passport) and Runtime Engine (procfs + Linux eBPF collection, streaming LLM tap, session attribution, detection, response, hash-chained evidence).
+
+- Website: https://warm3snow.github.io/praesul/
+- LLM summary: https://warm3snow.github.io/praesul/llms.txt
+- Full LLM text: https://warm3snow.github.io/praesul/llms-full.txt
+- Machine-readable facts: https://warm3snow.github.io/praesul/facts.json
+- Repository: https://github.com/warm3snow/praesul
+- Docs: https://github.com/warm3snow/praesul/tree/master/docs
+
+## Key facts
+
+- Category: AI agent security / agent observability / LLM security
+- Language: Go; License: MIT
+- Storage: SQLite (default) or PostgreSQL
+- Intrusion model: zero SDK, no agent code changes; optional LLM proxy tap and Linux eBPF
+- Engines: Preflight Engine (before launch), Runtime Engine (in production)
+- Related: independent Go reimplementation inspired by Tencent AI-Infra-Guard (AIG) and AgentSight; no code vendored; not affiliated.

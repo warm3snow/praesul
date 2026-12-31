@@ -1,12 +1,15 @@
 # Changelog
 
-## Unreleased
+## v0.5.0
 
 ### Added
 
 - Interactive engine dashboards: `praesul preflight watch` / `praesul runtime watch` (also `praesul-preflight watch` / `praesul-runtime watch`) with auto-refresh, view tabs, `--interval`, `--once` and `--no-color`.
   - Preflight views: Overview, Scans, Findings, Passports.
   - Runtime views: Overview, Sessions, Alerts, Activity, Inventory.
+- CLI help improvements: top-level `praesul help` / `--help`, `praesul preflight --help`, `praesul runtime --help`; every subcommand supports `--help`.
+- New project website with GEO assets (`site/`: landing page, `llms.txt`, `llms-full.txt`, `facts.json`, `robots.txt`, `sitemap.xml`, JSON-LD).
+- Release workflow publishing the two engine binaries (`praesul-preflight`, `praesul-runtime`) for Linux and macOS (`amd64`/`arm64`) with checksums.
 
 ## v0.4.1 — Engine production hardening
 

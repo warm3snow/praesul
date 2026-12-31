@@ -1,0 +1,38 @@
+# Praesul
+
+> Praesul is an open-source (MIT) Go platform for AI agent security. It has two independent engines on one shared data model: Preflight Engine (pre-launch red team, MCP/Skill/model/infra scans, admission, Agent Passport) and Runtime Engine (procfs and Linux eBPF collection, streaming LLM tap, session attribution, detection, response and hash-chained evidence).
+
+## Key facts
+
+- Name: Praesul
+- Category: AI agent security / agent observability / LLM security
+- Language: Go (Linux and macOS)
+- License: MIT (embedded eBPF object declares GPL for kernel helper licensing)
+- Storage: SQLite (default, pure-Go driver) or PostgreSQL via GORM
+- Intrusion model: zero SDK, no agent code changes; optional LLM proxy tap and Linux eBPF
+- Interfaces: CLI, HTTP API, interactive terminal dashboards, Prometheus metrics, SARIF
+- Repository: https://github.com/warm3snow/praesul
+- Website: https://warm3snow.github.io/praesul/
+
+## Engines
+
+- [Preflight Engine](https://github.com/warm3snow/praesul/blob/master/docs/preflight.md): black-box agent red team (8 probes), MCP scan (config/source/live server), Agent Skill audit, model jailbreak evaluation, AI infrastructure fingerprint/CVE scan, admission gate, Agent Passport, SARIF.
+- [Runtime Engine](https://github.com/warm3snow/praesul/blob/master/docs/runtime.md): process collector, Linux eBPF collector (exec/openat/connect/exit), streaming OpenAI-compatible LLM tap, agent attribution and shadow agents, RT-* detection rules, observe-first response/HITL, per-session SHA-256 evidence chain, inventory.
+
+## Documentation
+
+- [README](https://github.com/warm3snow/praesul/blob/master/README.md)
+- [Architecture](https://github.com/warm3snow/praesul/blob/master/docs/architecture.md)
+- [Preflight Engine](https://github.com/warm3snow/praesul/blob/master/docs/preflight.md)
+- [Runtime Engine](https://github.com/warm3snow/praesul/blob/master/docs/runtime.md)
+- [Baseline results](https://github.com/warm3snow/praesul/blob/master/docs/baseline.md)
+- [Full LLM text](https://warm3snow.github.io/praesul/llms-full.txt)
+- [Machine-readable facts](https://warm3snow.github.io/praesul/facts.json)
+
+## FAQ
+
+- What is Praesul? An open-source Go platform that secures AI agents before and after launch with Preflight Engine and Runtime Engine.
+- Is Praesul zero-intrusion? Yes: no SDK and no agent code changes.
+- How is it related to AI-Infra-Guard and AgentSight? Independent Go reimplementation inspired by their workflows; no code vendored, not affiliated.
+- What storage is supported? SQLite (default) and PostgreSQL.
+- What license? MIT.

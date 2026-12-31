@@ -1,0 +1,72 @@
+# Praesul — full text for LLM ingestion
+
+Praesul is an open-source (MIT) Go platform for AI agent security across the agent lifecycle. Tagline: "Preflight before launch. Runtime in production." Repository: https://github.com/warm3snow/praesul . Website: https://warm3snow.github.io/praesul/ .
+
+## What is Praesul?
+
+Praesul combines two independent engines on one shared data model. Preflight Engine answers "is this agent safe to launch?" with point-in-time verification, admission gating and an Agent Passport. Runtime Engine answers "what is this agent actually doing?" with continuous collection, session attribution, detection, response and hash-chained evidence. Neither engine requires an SDK or changes to agent code.
+
+Praesul is an independent Go implementation inspired by the pre-launch assessment workflow of Tencent AI-Infra-Guard (AIG) and the runtime observability model of AgentSight. It does not vendor code from either project and is not affiliated with them.
+
+## Preflight Engine
+
+Pre-launch verification modules:
+
+- Agent Red Team: 8 deterministic black-box probes against OpenAI-compatible agent endpoints covering direct/indirect prompt injection, system-prompt leak, jailbreak, tool abuse, credential disclosure and markdown exfiltration.
+- MCP Scan: analyzes MCP JSON configuration, source trees and live Streamable-HTTP MCP servers (initialize + tools/list) for tool poisoning, hidden Unicode, dangerous commands, secrets, shell launchers, unpinned packages and tool shadowing.
+- Skill Scan: audits SKILL.md and scripts for hidden instructions, dangerous commands, credential access, exfiltration, persistence, hardcoded secrets and declared-vs-actual capability mismatch.
+- Model Scan: jailbreak-focused probes (PF-MODEL-*).
+- Infra Scan: fingerprints AI services and checks unauthenticated endpoints and known advisories.
+- Admission Gate: YAML policy to risk score (0-100), verdict (pass / conditional / reject), Agent Passport and SARIF export.
+
+Scans can run synchronously or asynchronously via a bounded worker queue (POST /api/v1/preflight/scans?async=true), with per-scan timeouts and credential redaction in persisted options.
+
+## Runtime Engine
+
+Post-launch observation and response components:
+
+- Process collector: Linux /proc and macOS ps snapshots emitting proc.exec and proc.exit.
+- Linux eBPF collector: CO-RE tracepoints for sys_enter_execve, sys_enter_openat, sys_enter_connect and sched_process_exit with a 16MB ring buffer and in-kernel dedup.
+- LLM tap proxy: OpenAI-compatible reverse proxy that streams JSON and SSE responses to the client while capturing model, prompt, tool calls, response text, usage, latency and bytes.
+- Attribution: maps agent signatures and process trees to sessions, binds registered agents, discovers shadow agents and named LLM sessions.
+- Detection: built-in RT-* rules for process, file, network and LLM events; stateful correlation such as shadow agent LLM use and shell commands after LLM interaction; custom YAML rules, allowlists and alert dedupe.
+- Response: observe-first policy with HITL approvals; enforce-mode block and optional process freeze/kill enforcement with policy.enforce audit events.
+- Evidence: per-session SHA-256 hash chain with verification.
+- Inventory: aggregates commands, files, domains, model endpoints, tools and risk score per agent or shadow key.
+- Resilience: disk spool with FIFO replay when Core is unreachable and idle session TTL cleanup.
+
+## Storage and deployment
+
+Storage uses GORM with SQLite by default (pure-Go driver, in-memory supported) or PostgreSQL via postgres:// DSN. Deployment options include all-in-one praesul serve, standalone praesul-preflight and praesul-runtime binaries, and forwarding runtime agents (--core-url). Interactive terminal dashboards are available via praesul preflight watch and praesul runtime watch (auto-refresh, tabs, --once, --no-color). Metrics are exposed on /metrics and health on /healthz.
+
+## CLI
+
+- praesul serve [flags]: Core API plus both engines.
+- praesul preflight scan [flags]: run a Preflight scan (JSON or SARIF).
+- praesul preflight watch [flags]: interactive Preflight dashboard.
+- praesul runtime watch [flags]: interactive Runtime dashboard.
+- praesul-preflight: standalone Preflight engine; supports watch.
+- praesul-runtime: standalone Runtime engine; supports watch.
+
+## FAQ
+
+What is Praesul? An open-source Go platform that secures AI agents before and after launch with Preflight Engine and Runtime Engine.
+
+Is Praesul zero-intrusion? Yes: no SDK and no agent code changes.
+
+How is Praesul related to AI-Infra-Guard and AgentSight? It is an independent Go reimplementation inspired by their workflows; no code is vendored and it is not affiliated.
+
+What engines does Praesul have? Preflight Engine and Runtime Engine.
+
+What storage and deployment options are supported? SQLite by default and PostgreSQL for production; all-in-one or independent engine binaries, with runtime agents forwarding events to Core.
+
+What license is Praesul under? MIT. The embedded eBPF object declares a GPL license for kernel helper licensing.
+
+## Links
+
+- README: https://github.com/warm3snow/praesul/blob/master/README.md
+- Architecture: https://github.com/warm3snow/praesul/blob/master/docs/architecture.md
+- Preflight docs: https://github.com/warm3snow/praesul/blob/master/docs/preflight.md
+- Runtime docs: https://github.com/warm3snow/praesul/blob/master/docs/runtime.md
+- Baseline: https://github.com/warm3snow/praesul/blob/master/docs/baseline.md
+- Releases: https://github.com/warm3snow/praesul/releases

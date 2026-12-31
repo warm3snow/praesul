@@ -48,10 +48,11 @@ Preflight before launch. Runtime in production.
 Usage:
   praesul serve [flags]                  Start the all-in-one control plane
   praesul preflight scan [flags]         Run a Preflight scan (agent|mcp|skill|model|infra|bundle)
-  praesul preflight watch [flags]        Interactive Preflight Engine dashboard
-  praesul runtime watch [flags]          Interactive Runtime Engine dashboard
+  praesul preflight watch [flags]        Interactive Preflight dashboard
+  praesul runtime watch [flags]          Interactive Runtime dashboard
   praesul version                        Print version
+  praesul help                           Show this help
 
-Run "praesul serve --help" or "praesul preflight scan --help" for flags.
+Run "praesul <command> --help" for command flags.
 `)
 }

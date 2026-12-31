@@ -38,6 +38,9 @@ func main() {
 	scanQueue := fs.Int("scan-queue", 64, "preflight async scan queue size")
 	scanTimeout := fs.Duration("scan-timeout", 5*time.Minute, "per-scan timeout")
 	if err := fs.Parse(os.Args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return
+		}
 		os.Exit(2)
 	}
 

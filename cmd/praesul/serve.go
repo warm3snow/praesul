@@ -54,6 +54,9 @@ func runServe(args []string) error {
 	noPreflight := fs.Bool("no-preflight", false, "disable the Preflight Engine")
 	noRuntime := fs.Bool("no-runtime", false, "disable the Runtime Engine")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return err
 	}
 

@@ -52,6 +52,9 @@ func main() {
 	spoolDir := fs.String("spool-dir", "", "directory for buffering undelivered events when --core-url is unreachable (default: OS temp dir)")
 	spoolMaxFiles := fs.Int("spool-max-files", 1000, "maximum number of spooled event batch files")
 	if err := fs.Parse(os.Args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return
+		}
 		os.Exit(2)
 	}
 

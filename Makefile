@@ -1,4 +1,4 @@
-VERSION ?= 0.4.0
+VERSION ?= 0.5.0
 LDFLAGS := -s -w -X github.com/warm3snow/praesul/pkg/version.Version=$(VERSION)
 BIN := bin
 

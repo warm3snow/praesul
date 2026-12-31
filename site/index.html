@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Praesul — AI Agent Security Lifecycle Platform (Preflight + Runtime)</title>
+  <meta name="description" content="Praesul is an open-source Go platform for AI agent security. Preflight Engine scans and red-teams agents, MCP servers and skills before launch; Runtime Engine observes agent behavior with eBPF and an LLM tap, detects risks and produces audit evidence.">
+  <meta name="keywords" content="AI agent security, agent observability, MCP security, prompt injection, AI red team, eBPF, LLM security, agent passport, runtime security, Go, open source">
+  <meta name="author" content="Praesul">
+  <link rel="canonical" href="https://warm3snow.github.io/praesul/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Praesul">
+  <meta property="og:title" content="Praesul — AI Agent Security Lifecycle Platform">
+  <meta property="og:description" content="Preflight before launch. Runtime in production. Open-source Go platform with Preflight Engine and Runtime Engine for AI agent security.">
+  <meta property="og:url" content="https://warm3snow.github.io/praesul/">
+  <meta property="og:image" content="https://warm3snow.github.io/praesul/assets/og.svg">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Praesul — AI Agent Security Lifecycle Platform">
+  <meta name="twitter:description" content="Open-source Go platform for AI agent security: pre-launch verification and post-launch runtime observability.">
+  <meta name="twitter:image" content="https://warm3snow.github.io/praesul/assets/og.svg">
+  <link rel="alternate" type="text/markdown" href="llms.txt" title="LLM summary">
+  <link rel="stylesheet" href="assets/style.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://warm3snow.github.io/praesul/#software",
+        "name": "Praesul",
+        "alternateName": "Praesul AI Agent Security Platform",
+        "applicationCategory": "SecurityApplication",
+        "operatingSystem": "Linux, macOS",
+        "programmingLanguage": "Go",
+        "license": "https://opensource.org/licenses/MIT",
+        "url": "https://warm3snow.github.io/praesul/",
+        "codeRepository": "https://github.com/warm3snow/praesul",
+        "description": "Open-source Go platform for AI agent security with two engines: Preflight Engine for pre-launch verification and Runtime Engine for post-launch observability, detection, response and evidence.",
+        "featureList": [
+          "Preflight Engine: black-box agent red team, MCP scan, Agent Skill audit, model safety evaluation, infrastructure fingerprint/CVE checks, admission gate and Agent Passport",
+          "Runtime Engine: procfs and Linux eBPF collection, streaming LLM tap proxy, agent session attribution, shadow-agent inventory, detection rules, observe-first response/HITL and hash-chained evidence",
+          "Zero SDK and no agent code changes",
+          "SQLite and PostgreSQL storage",
+          "HTTP API, CLI, interactive terminal dashboards, Prometheus metrics and SARIF"
+        ],
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://warm3snow.github.io/praesul/#faq",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "What is Praesul?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Praesul is an open-source Go platform that secures AI agents before and after launch. The Preflight Engine scans and red-teams agents, MCP servers and skills before deployment; the Runtime Engine observes agent behavior, detects risky actions and produces audit evidence."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Is Praesul zero-intrusion?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Praesul requires no SDK and no changes to agent code. Preflight probes agents over existing APIs or reads configuration and source directories. Runtime observes processes, files, network and LLM traffic from the host or an optional OpenAI-compatible proxy."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How is Praesul related to AI-Infra-Guard and AgentSight?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Praesul is an independent Go reimplementation inspired by the pre-launch assessment workflow of Tencent AI-Infra-Guard (AIG) and the runtime observability model of AgentSight. It does not vendor their code and is not affiliated with either project."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "What engines does Praesul have?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Praesul has two engines: Preflight Engine for pre-launch verification, admission and Agent Passports; and Runtime Engine for post-launch collection, session attribution, detection, response and evidence."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "What storage and deployment options does Praesul support?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "SQLite by default with a pure-Go driver, and PostgreSQL for production through GORM. Engines can run all-in-one via praesul serve or independently as praesul-preflight and praesul-runtime, with host agents forwarding events to Core."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "What license is Praesul under?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Praesul is released under the MIT License. The embedded eBPF object declares a GPL license to satisfy Linux kernel helper licensing requirements."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="#top" aria-label="Praesul home">
+        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M16 2.5 27 7v8.2c0 6.6-4.4 11.4-11 14.3C9.4 26.6 5 21.8 5 15.2V7l11-4.5Z" fill="none" stroke="currentColor" stroke-width="2"/>
+          <path d="M10.5 15.5 14.4 19.4 21.8 11.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>Praesul</span>
+      </a>
+      <nav class="links" aria-label="Primary">
+        <a href="#what">Overview</a>
+        <a href="#engines">Engines</a>
+        <a href="#lifecycle">Lifecycle</a>
+        <a href="#faq">FAQ</a>
+        <a href="https://github.com/warm3snow/praesul">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="wrap hero-inner">
+        <p class="eyebrow">AI agent security lifecycle platform</p>
+        <h1>Preflight before launch.<br><span>Runtime in production.</span></h1>
+        <p class="lede">Praesul is an open-source Go platform that secures AI agents across their lifecycle: <strong>Preflight Engine</strong> scans and red-teams agents, MCP servers and skills before deployment; <strong>Runtime Engine</strong> observes what agents actually do, detects risky behavior and produces tamper-evident evidence.</p>
+        <div class="cta">
+          <a class="btn primary" href="https://github.com/warm3snow/praesul">View on GitHub</a>
+          <a class="btn" href="https://github.com/warm3snow/praesul/tree/master/docs">Documentation</a>
+          <a class="btn" href="https://github.com/warm3snow/praesul/releases">Releases</a>
+        </div>
+        <div class="facts" aria-label="Key facts">
+          <div><span class="k">Engines</span><span class="v">2 independent engines</span></div>
+          <div><span class="k">Language</span><span class="v">Go · MIT</span></div>
+          <div><span class="k">Intrusion</span><span class="v">Zero SDK · no code changes</span></div>
+          <div><span class="k">Storage</span><span class="v">SQLite · PostgreSQL</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="what" class="section">
+      <div class="wrap">
+        <h2>What is Praesul?</h2>
+        <p class="answer">Praesul is an open-source (MIT) Go platform for AI agent security. It pairs a <strong>Preflight Engine</strong> for pre-launch verification—red teaming, MCP and Skill scans, model and infrastructure checks, admission and Agent Passport—with a <strong>Runtime Engine</strong> for post-launch observability using procfs and Linux eBPF, a streaming LLM tap, session attribution, detection, response and hash-chained evidence. Both engines share one data model and work without an SDK or agent code changes.</p>
+        <div class="grid three">
+          <article class="card">
+            <h3>Before launch</h3>
+            <p>Catch known risks before an agent reaches production: prompt injection, tool poisoning, malicious skills, unsafe model endpoints and exposed AI infrastructure.</p>
+          </article>
+          <article class="card">
+            <h3>After launch</h3>
+            <p>See which agent ran what: commands, files, network connections and LLM requests, attributed to sessions and agents, including unregistered shadow agents.</p>
+          </article>
+          <article class="card">
+            <h3>One lifecycle</h3>
+            <p>Findings, Agent Passports, sessions, alerts and evidence share a unified data model so pre-launch checks and runtime behavior are correlated.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="engines" class="section alt">
+      <div class="wrap">
+        <h2>Two engines, one platform</h2>
+        <div class="grid two">
+          <article class="engine">
+            <div class="engine-head">
+              <span class="tag">Before launch</span>
+              <h3>Preflight Engine</h3>
+            </div>
+            <p>Point-in-time verification that answers: <em>is this agent safe to launch?</em></p>
+            <ul>
+              <li><strong>Agent Red Team</strong> — black-box probes for prompt injection, jailbreak, system-prompt leak, tool abuse and credential disclosure.</li>
+              <li><strong>MCP Scan</strong> — config, source tree and live Streamable-HTTP server checks for tool poisoning, secrets, dangerous launchers and shadowing.</li>
+              <li><strong>Skill Scan</strong> — hidden instructions, dangerous commands, exfiltration and declared-vs-actual capability mismatch.</li>
+              <li><strong>Model &amp; Infra Scan</strong> — jailbreak evaluation and AI service fingerprinting/CVE checks.</li>
+              <li><strong>Admission Gate</strong> — policy-driven risk score, <code>pass</code>/<code>conditional</code>/<code>reject</code>, Agent Passport and SARIF export.</li>
+            </ul>
+          </article>
+          <article class="engine">
+            <div class="engine-head">
+              <span class="tag runtime">In production</span>
+              <h3>Runtime Engine</h3>
+            </div>
+            <p>Continuous observation that answers: <em>what is this agent actually doing?</em></p>
+            <ul>
+              <li><strong>Collectors</strong> — procfs/macOS process collector, Linux eBPF tracepoints (exec/openat/connect/exit), and a streaming OpenAI-compatible LLM tap.</li>
+              <li><strong>Attribution</strong> — agent signatures, process-tree inheritance, registered-agent binding, named LLM sessions and shadow agents.</li>
+              <li><strong>Detection</strong> — built-in <code>RT-*</code> rules, stateful correlation, custom YAML rules, allowlists and alert dedupe.</li>
+              <li><strong>Response</strong> — observe-first policy with HITL approvals; enforce-mode block and opt-in process enforcement.</li>
+              <li><strong>Evidence &amp; Inventory</strong> — per-session SHA-256 hash chain, verification, and behavior inventory per agent or shadow key.</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="lifecycle" class="section">
+      <div class="wrap">
+        <h2>Lifecycle</h2>
+        <ol class="steps">
+          <li><span>01</span><div><h3>Register</h3><p>Define agents, versions, environments and entry points in the shared registry.</p></div></li>
+          <li><span>02</span><div><h3>Preflight</h3><p>Run agent, MCP, Skill, model and infrastructure checks; compute a risk score and verdict.</p></div></li>
+          <li><span>03</span><div><h3>Admit</h3><p>Issue an Agent Passport with the admission decision and supporting findings.</p></div></li>
+          <li><span>04</span><div><h3>Observe</h3><p>Collect process, file, network and LLM events; attribute sessions and discover shadow agents.</p></div></li>
+          <li><span>05</span><div><h3>Respond</h3><p>Alert, request human approval, or block in enforce mode; record policy decisions.</p></div></li>
+          <li><span>06</span><div><h3>Evidence</h3><p>Append every attributed event to a per-session hash chain for audit and replay.</p></div></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="section alt">
+      <div class="wrap">
+        <h2>How Praesul fits</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Layer</th><th>Typical tools</th><th>Praesul</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Input / output guardrails</td>
+                <td>Prompt and content classifiers, rule-based guardrails</td>
+                <td>Preflight red-team probes evaluate the live agent/model endpoint</td>
+              </tr>
+              <tr>
+                <td>MCP and Skill supply chain</td>
+                <td>Static scanners and manifests</td>
+                <td>Preflight MCP/Skill scans plus runtime discovery of new tools and shadow agents</td>
+              </tr>
+              <tr>
+                <td>Runtime behavior</td>
+                <td>Host or network telemetry</td>
+                <td>Process, file, network and LLM events attributed to agent sessions with detection and evidence</td>
+              </tr>
+              <tr>
+                <td>Admission and audit</td>
+                <td>Policy engines and SIEMs</td>
+                <td>Agent Passport, unified findings, HITL approvals, hash-chained evidence and Prometheus metrics</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="wrap">
+        <h2>Quick start</h2>
+        <pre class="code"><code>make build                 # bin/praesul, bin/praesul-preflight, bin/praesul-runtime
+./bin/praesul --help       # show commands; every subcommand supports --help
+./bin/praesul preflight scan --kind mcp --target ./mcp.json
+./bin/praesul serve --db ./praesul.db --collect --tap :8088
+./bin/praesul runtime watch --db ./praesul.db</code></pre>
+        <p class="muted">Storage: <code>--db</code> accepts a SQLite path (default) or a <code>postgres://</code> DSN. Interactive dashboards refresh automatically; press <code>q</code> to quit. Full documentation lives in the <a href="https://github.com/warm3snow/praesul/tree/master/docs">docs directory</a>.</p>
+      </div>
+    </section>
+
+    <section id="faq" class="section alt">
+      <div class="wrap">
+        <h2>FAQ</h2>
+        <div class="faq">
+          <details open>
+            <summary>What is Praesul?</summary>
+            <p>Praesul is an open-source Go platform that secures AI agents before and after launch. The Preflight Engine scans and red-teams agents, MCP servers and skills before deployment; the Runtime Engine observes agent behavior, detects risky actions and produces audit evidence.</p>
+          </details>
+          <details>
+            <summary>Is Praesul zero-intrusion?</summary>
+            <p>Yes. Praesul requires no SDK and no changes to agent code. Preflight probes agents over existing APIs or reads configuration and source directories. Runtime observes processes, files, network and LLM traffic from the host or an optional OpenAI-compatible proxy.</p>
+          </details>
+          <details>
+            <summary>How is Praesul related to AI-Infra-Guard and AgentSight?</summary>
+            <p>Praesul is an independent Go reimplementation inspired by the pre-launch assessment workflow of Tencent AI-Infra-Guard (AIG) and the runtime observability model of AgentSight. It does not vendor their code and is not affiliated with either project.</p>
+          </details>
+          <details>
+            <summary>What engines does Praesul have?</summary>
+            <p>Praesul has two engines: Preflight Engine for pre-launch verification, admission and Agent Passports; and Runtime Engine for post-launch collection, session attribution, detection, response and evidence.</p>
+          </details>
+          <details>
+            <summary>What storage and deployment options does Praesul support?</summary>
+            <p>SQLite by default with a pure-Go driver, and PostgreSQL for production through GORM. Engines can run all-in-one via <code>praesul serve</code> or independently as <code>praesul-preflight</code> and <code>praesul-runtime</code>, with host agents forwarding events to Core.</p>
+          </details>
+          <details>
+            <summary>What license is Praesul under?</summary>
+            <p>Praesul is released under the MIT License. The embedded eBPF object declares a GPL license to satisfy Linux kernel helper licensing requirements.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <div>
+        <strong>Praesul</strong>
+        <p>Preflight before launch. Runtime in production.</p>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/warm3snow/praesul">GitHub</a>
+        <a href="https://github.com/warm3snow/praesul/blob/master/docs/architecture.md">Architecture</a>
+        <a href="https://github.com/warm3snow/praesul/blob/master/docs/preflight.md">Preflight docs</a>
+        <a href="https://github.com/warm3snow/praesul/blob/master/docs/runtime.md">Runtime docs</a>
+        <a href="llms.txt">llms.txt</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

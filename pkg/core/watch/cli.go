@@ -2,6 +2,7 @@ package watch
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"os"
 	"os/signal"
@@ -34,6 +35,9 @@ func runCommand(name string, args []string, defaultDB string, run func(context.C
 	once := fs.Bool("once", false, "print one snapshot and exit")
 	noColor := fs.Bool("no-color", false, "disable ANSI colors")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return err
 	}
 	st, err := store.New(*dbDSN)
