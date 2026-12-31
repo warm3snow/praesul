@@ -200,3 +200,81 @@ func TestEngineCriticalHITLAndEnforceBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type fakeEnforcer struct {
+	calls   int
+	lastPID int
+}
+
+func (f *fakeEnforcer) Enforce(ctx context.Context, alert model.Alert, ev model.Event) (string, error) {
+	f.calls++
+	f.lastPID = ev.PID
+	return "frozen", nil
+}
+
+func TestEngineEnforcerRunsOnBlock(t *testing.T) {
+	st, _ := store.New("")
+	policy := response.DefaultPolicy()
+	policy.Mode = "enforce"
+	policy.BlockSeverities = []string{"critical"}
+	extra := []detect.Rule{{
+		ID: "RT-TEST-CRIT", Title: "Critical marker", Description: "marker", Severity: model.SeverityCritical,
+		Category: "test", Kinds: []string{"proc.exec"}, Field: "cmdline", Pattern: "CRITICAL-MARKER",
+	}}
+	enf := &fakeEnforcer{}
+	eng, err := NewEngine(st, Config{Host: "h1", ExtraRules: extra, Policy: policy, Enforcer: enf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alerts, err := eng.Ingest(context.Background(), []model.Event{{
+		Kind: "proc.exec", PID: 500, PPID: 1, Data: map[string]any{"cmdline": "claude-code CRITICAL-MARKER"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(alerts) != 1 || alerts[0].Action != response.ActionBlock {
+		t.Fatalf("expected block alert, got %+v", alerts)
+	}
+	if enf.calls != 1 || enf.lastPID != 500 {
+		t.Fatalf("expected enforcer called once for pid 500, got %+v", enf)
+	}
+	enforced := 0
+	for _, ev := range st.ListEvents(store.EventFilter{}) {
+		if ev.Kind == "policy.enforce" {
+			enforced++
+			if ev.Data["result"] != "frozen" {
+				t.Fatalf("unexpected enforce event: %+v", ev.Data)
+			}
+		}
+	}
+	if enforced != 1 {
+		t.Fatalf("expected 1 policy.enforce event, got %d", enforced)
+	}
+}
+
+func TestEngineSessionTTLClosesStaleSession(t *testing.T) {
+	st, _ := store.New("")
+	eng, err := NewEngine(st, Config{Host: "h1", SessionTTL: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := eng.Ingest(ctx, []model.Event{{
+		Kind: "proc.exec", Timestamp: time.Now().UTC(), PID: 600, PPID: 1,
+		Data: map[string]any{"cmdline": "claude-code run"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	sessions := st.ListSessions(store.SessionFilter{ActiveOnly: true})
+	if len(sessions) != 1 {
+		t.Fatalf("expected active session, got %+v", sessions)
+	}
+	time.Sleep(80 * time.Millisecond)
+	if _, err := eng.Ingest(ctx, []model.Event{{Kind: "heartbeat", Timestamp: time.Now().UTC()}}); err != nil {
+		t.Fatal(err)
+	}
+	sess, ok := st.GetSession(sessions[0].ID)
+	if !ok || sess.Status != "closed" || sess.ClosedAt.IsZero() {
+		t.Fatalf("expected stale session closed, got %+v", sess)
+	}
+}

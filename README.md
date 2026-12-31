@@ -76,18 +76,22 @@ Attach a scan to a registered agent to issue a tamper-evident **Agent Passport**
 
 ```bash
 # All-in-one control plane with local process collector + LLM tap proxy
-./bin/praesul serve --listen :8080 --data ./praesul-data.json \
+./bin/praesul serve --listen :8080 --db ./praesul.db \
   --collect --tap :8088 --upstream https://api.openai.com
 
 # Or run engines independently:
-./bin/praesul-preflight --listen :8081 --data ./preflight.json
-./bin/praesul-runtime --listen :8090 --data ./runtime.json --tap :8088 --upstream https://api.openai.com
+./bin/praesul-preflight --listen :8081 --db ./preflight.db
+./bin/praesul-runtime --listen :8090 --db ./runtime.db --tap :8088 --upstream https://api.openai.com
 
 # Forward events from a host agent to the core (Linux eBPF requires root)
-sudo ./bin/praesul-runtime --core-url http://core:8080 --ebpf --tap :8088
+# Events are spooled to disk when core is unreachable and replayed on recovery.
+sudo ./bin/praesul-runtime --core-url http://core:8080 --ebpf --tap :8088 \
+  --spool-dir /var/lib/praesul/spool
 ```
 
-Point an OpenAI-compatible client at the tap proxy (`http://127.0.0.1:8088/v1`), optionally tagging requests with `X-Praesul-Session` / `X-Praesul-Agent` headers. The proxy emits `llm.request` / `llm.response` events (model, prompt, response, tool calls, token usage) into the Runtime Engine; it strips internal `X-Praesul-*` headers before forwarding.
+Storage: `--db` (or `PRAESUL_DB`) accepts a SQLite path (default, pure-Go driver, empty = in-memory) or a `postgres://` DSN for production. Metadata is stored via GORM; runtime events are batch-inserted with idempotent IDs.
+
+Point an OpenAI-compatible client at the tap proxy (`http://127.0.0.1:8088/v1`), optionally tagging requests with `X-Praesul-Session` / `X-Praesul-Agent` headers. The proxy streams responses (including SSE) to the client chunk by chunk while capturing a bounded copy, and emits `llm.request` / `llm.response` events (model, prompt, response, tool calls, token usage, latency, bytes) into the Runtime Engine; it strips internal `X-Praesul-*` headers before forwarding.
 
 ### 3. Unified API
 
@@ -151,7 +155,7 @@ Built-in runtime rules: `RT-PROC-001/002`, `RT-FILE-001/002`, `RT-NET-001`, `RT-
 | `GET /healthz`, `GET /metrics`, `GET /api/v1/info` | Health, Prometheus metrics, product/engine info |
 | `POST /api/v1/agents`, `GET /api/v1/agents`, `GET /api/v1/agents/{id}` | Agent registry |
 | `POST/GET /api/v1/agents/{id}/versions` | Agent versions |
-| `POST /api/v1/agents/{id}/preflight`, `POST /api/v1/preflight/scans` | Run Preflight scan (sync) |
+| `POST /api/v1/agents/{id}/preflight`, `POST /api/v1/preflight/scans` | Run Preflight scan (sync; `?async=true` queues it and returns 202) |
 | `GET /api/v1/preflight/scans`, `GET /api/v1/preflight/scans/{id}`, `.../sarif` | Scan runs and SARIF |
 | `GET /api/v1/agents/{id}/passport`, `/findings`, `/sessions` | Agent-centric views |
 | `GET /api/v1/findings` | Unified findings (preflight + runtime) |
@@ -179,13 +183,16 @@ Auth: when `--token` (or `PRAESUL_TOKEN`) is set, `/api/v1/*` requires `Authoriz
 - **AIG-inspired Preflight**: mirrors the pre-launch workflow (black-box agent red team, MCP/skill/model/infra checks, SARIF, admission). Praesul reimplements these checks in Go with a unified finding model and Agent Passport; it does not include AIG's web platform or its unaudited deployment mode.
 - **AgentSight-inspired Runtime**: mirrors the runtime approach (kernel-level process/file/network visibility, LLM traffic capture, session attribution). Praesul adds a portable process collector and proxy tap for non-root/other-OS use, plus a control-plane data model, detection rules, HITL and evidence.
 - **Authorization required**: only scan or red-team systems you are permitted to test. Agent red-team probes send real prompts and may trigger tools.
-- **Store**: file-backed JSON store is intended for development, demos and single-node deployments; swap in a database for production scale.
-- **LLM tap**: buffers full responses (including SSE) before returning them; it is not a streaming low-latency gateway.
+- **Store**: GORM-backed SQLite (dev/tests, pure-Go driver) or PostgreSQL (production). Runtime events are batch-inserted idempotently; ClickHouse as an optional event backend is planned.
+- **LLM tap**: streams responses through to the client and captures incrementally; request bodies are capped at 8MB and captured response bodies at 32MB.
+- **Preflight**: async scans run in a bounded worker pool with per-scan timeouts; credentials in scan options are redacted before persistence/API responses.
+- **Runtime response**: observe-first by default; optional `--enforce-process freeze|kill` performs real process actions on enforce-mode blocks (with `policy.enforce` audit events).
+- **Runtime detection**: rule allowlists, alert dedupe window (`--dedupe-window`) and idle session TTL (`--session-ttl`).
 - **eBPF**: prebuilt for x86_64 Linux with BTF; rebuild on your target architecture with `ARCH=arm64 make ebpf`. The BPF object declares a GPL license to satisfy kernel helper licensing; the repository is MIT.
 
 ## Roadmap
 
-- Postgres/HA store, multi-tenant RBAC, OIDC (carried over from the platform design)
+- ClickHouse event backend, HA, multi-tenant RBAC, OIDC
 - K8s metadata enrichment (pod/namespace/container attribution)
 - TLS uprobes for LLM capture without a proxy (AgentSight-style)
 - Agent identity/delegation (OAuth token exchange, SPIFFE, ReBAC) and MCP/A2A gateway

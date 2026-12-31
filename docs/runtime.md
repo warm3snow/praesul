@@ -79,7 +79,11 @@ Built-in regex rules (declarative `Rule` structs) plus two stateful rules:
 | `RT-LLM-004` | medium | stateful: `llm.request` from a shadow session |
 | `RT-CHAIN-001` | high | stateful: `proc.exec` with curl/wget/nc/`/dev/tcp`/`python -c`/`sh -c`/`bash -c` after any LLM event in the same session |
 
-Custom rules (`--rules configs/runtime-rules.yaml`): YAML list or `{rules: [...]}` with `id`, `title`, `description`, `severity`, `category`, `kinds`, `field`, `pattern`, `remediation`. Field aliases: `cmdline`, `exe`, `path`, `domain` (domain/host/url/remote/endpoint), `prompt`, `response`, `tool_calls`. Duplicate rule IDs or invalid regex fail engine startup.
+Custom rules (`--rules configs/runtime-rules.yaml`): YAML list or `{rules: [...]}` with `id`, `title`, `description`, `severity`, `category`, `kinds`, `field`, `pattern`, `remediation`, and optional `allowlist` (list of regexes that suppress a match when the field matches). Field aliases: `cmdline`, `exe`, `path`, `domain` (domain/host/url/remote/endpoint), `prompt`, `response`, `tool_calls`. Duplicate rule IDs or invalid regex fail engine startup.
+
+Alert dedupe: repeated alerts for the same rule/session/host/matched value are suppressed within `--dedupe-window` (default 60s; negative disables).
+
+Session TTL: active sessions idle longer than `--session-ttl` (default 30m; negative disables) are closed automatically so lost `proc.exit` events do not leave sessions active forever.
 
 ## Response policy and HITL
 
@@ -93,7 +97,7 @@ block_severities: []
 
 - `alert`: default action for other severities.
 - `require_approval`: creates a pending `Approval` (with session, alert, rule, target) when severity is in `hitl_severities` (or in `block_severities` when mode is `observe` and not blocked).
-- `block`: in `enforce` mode for `block_severities`; sets alert `action=block` and appends a `policy.deny` event to the session/evidence.
+- `block`: in `enforce` mode for `block_severities`; sets alert `action=block` and appends a `policy.deny` event to the session/evidence. With `--enforce-process freeze|kill`, the engine also signals the attributed root PID and appends a `policy.enforce` event with the result or error (the default remains record-only).
 
 Decide approvals:
 
@@ -103,7 +107,7 @@ curl -s -X POST localhost:8080/api/v1/approvals/$ID/decide \
   -d '{"decision":"approved","by":"analyst"}'
 ```
 
-The engine records the decision; enforcement wiring (killing a process, denying a live request) is left to the tap `Authorize` hook or external response actions.
+Real process enforcement is opt-in (`--enforce-process freeze|kill`). Other enforcement points (e.g. denying a live request) can be wired through the tap `Authorize` hook or external response actions.
 
 ## Evidence
 
@@ -141,7 +145,7 @@ Accepts a single event object, `{"events":[...]}` or a JSON array. Returns `202`
 
 ```bash
 # Standalone: local engine + API on :8090, process collector, LLM tap on :8088
-./bin/praesul-runtime --listen :8090 --data ./runtime.json \
+./bin/praesul-runtime --listen :8090 --db ./runtime.db \
   --tap :8088 --upstream https://api.openai.com
 
 # Forwarding agent (Linux, eBPF)
@@ -151,7 +155,9 @@ sudo ./bin/praesul-runtime --core-url http://core:8080 --ebpf --tap :8088
 ./bin/praesul serve --collect --tap :8088
 ```
 
-Options: `--interval` (process poll, default 1s), `--rules`, `--response-policy`, `--upstream-key`, `--host`, `--token`.
+Options: `--interval` (process poll, default 1s), `--rules`, `--response-policy`, `--enforce-process`, `--dedupe-window`, `--session-ttl`, `--upstream-key`, `--spool-dir`, `--spool-max-files`, `--db`, `--host`, `--token`.
+
+When forwarding with `--core-url`, undelivered batches are spooled to disk (`--spool-dir`, default OS temp dir) as a bounded FIFO (`--spool-max-files`, default 1000) and replayed on recovery. The standalone runtime API exposes engine counters on `/metrics` (`praesul_runtime_*`).
 
 ## API summary
 

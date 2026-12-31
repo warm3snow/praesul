@@ -11,8 +11,11 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/warm3snow/praesul/pkg/model"
@@ -33,13 +36,30 @@ type Config struct {
 	TapListen   string
 	Upstream    string
 	UpstreamKey string
+	// SpoolDir persists undelivered batches when forwarding to CoreURL.
+	// When empty and CoreURL is set, an OS temp directory is used.
+	SpoolDir      string
+	SpoolMaxFiles int
+}
+
+// Stats is a snapshot of agent delivery counters.
+type Stats struct {
+	Spooled  int64 `json:"spooled"`
+	Replayed int64 `json:"replayed"`
+	SpoolErr int64 `json:"spool_errors"`
 }
 
 // Runner runs collectors and delivers events in batches.
 type Runner struct {
-	cfg Config
-	ch  chan model.Event
-	hc  *http.Client
+	cfg     Config
+	ch      chan model.Event
+	hc      *http.Client
+	spool   *Spool
+	spoolMu sync.Mutex
+
+	spooled  atomic.Int64
+	replayed atomic.Int64
+	spoolErr atomic.Int64
 }
 
 // New validates the configuration.
@@ -58,7 +78,24 @@ func New(cfg Config) (*Runner, error) {
 			return nil, err
 		}
 	}
-	return &Runner{cfg: cfg, ch: make(chan model.Event, 2048), hc: &http.Client{Timeout: 15 * time.Second}}, nil
+	r := &Runner{cfg: cfg, ch: make(chan model.Event, 2048), hc: &http.Client{Timeout: 15 * time.Second}}
+	if strings.TrimSpace(cfg.CoreURL) != "" {
+		dir := strings.TrimSpace(cfg.SpoolDir)
+		if dir == "" {
+			dir = filepath.Join(os.TempDir(), "praesul-spool")
+		}
+		sp, err := NewSpool(dir, cfg.SpoolMaxFiles)
+		if err != nil {
+			return nil, err
+		}
+		r.spool = sp
+	}
+	return r, nil
+}
+
+// Stats returns a snapshot of agent delivery counters.
+func (r *Runner) Stats() Stats {
+	return Stats{Spooled: r.spooled.Load(), Replayed: r.replayed.Load(), SpoolErr: r.spoolErr.Load()}
 }
 
 func (r *Runner) emit(ev model.Event) {
@@ -156,7 +193,9 @@ func (r *Runner) Run(ctx context.Context) error {
 func (r *Runner) consume() {
 	batch := make([]model.Event, 0, 128)
 	ticker := time.NewTicker(500 * time.Millisecond)
+	retryTicker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
+	defer retryTicker.Stop()
 	flush := func() {
 		if len(batch) == 0 {
 			return
@@ -178,6 +217,8 @@ func (r *Runner) consume() {
 			}
 		case <-ticker.C:
 			flush()
+		case <-retryTicker.C:
+			r.retrySpool()
 		}
 	}
 }
@@ -194,8 +235,53 @@ func (r *Runner) deliver(events []model.Event) {
 		}
 		return
 	}
+	r.spoolMu.Lock()
+	defer r.spoolMu.Unlock()
+	if r.spool != nil && r.spool.Pending() > 0 {
+		if err := r.spool.Enqueue(events); err != nil {
+			r.spoolErr.Add(1)
+			log.Printf("forward ingest spool enqueue failed: %v", err)
+			return
+		}
+		r.replaySpoolLocked()
+		return
+	}
 	if err := r.post(events); err != nil {
 		log.Printf("forward ingest failed: %v", err)
+		if r.spool != nil {
+			if serr := r.spool.Enqueue(events); serr != nil {
+				r.spoolErr.Add(1)
+				log.Printf("forward ingest spool enqueue failed: %v", serr)
+			} else {
+				r.spooled.Add(int64(len(events)))
+				log.Printf("spooled %d events to %s", len(events), r.spool.Dir())
+			}
+		}
+	}
+}
+
+func (r *Runner) retrySpool() {
+	if r.spool == nil {
+		return
+	}
+	r.spoolMu.Lock()
+	defer r.spoolMu.Unlock()
+	r.replaySpoolLocked()
+}
+
+func (r *Runner) replaySpoolLocked() {
+	if r.spool == nil || r.spool.Pending() == 0 {
+		return
+	}
+	err := r.spool.Replay(context.Background(), func(events []model.Event) error {
+		if err := r.post(events); err != nil {
+			return err
+		}
+		r.replayed.Add(int64(len(events)))
+		return nil
+	})
+	if err != nil {
+		log.Printf("spool replay paused: %v", err)
 	}
 }
 

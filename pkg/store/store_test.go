@@ -1,6 +1,7 @@
 package store
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -81,7 +82,7 @@ func TestFindingsAlertsApprovals(t *testing.T) {
 }
 
 func TestPersistenceRoundTrip(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "nested", "praesul.json")
+	path := filepath.Join(t.TempDir(), "nested", "praesul.db")
 	st, err := New(path)
 	if err != nil {
 		t.Fatal(err)
@@ -128,5 +129,57 @@ func TestEvidenceAndSessionFilters(t *testing.T) {
 	}
 	if pkg, ok := st.GetEvidence("s1"); !ok || pkg.RootHash != "abc" {
 		t.Fatalf("evidence not found: %+v", pkg)
+	}
+}
+
+func TestEventsIdempotentAndLimit(t *testing.T) {
+	st, err := New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Now().UTC()
+	events := []model.Event{
+		{ID: "e1", SessionID: "s1", Kind: "proc.exec", Timestamp: base},
+		{ID: "e2", SessionID: "s1", Kind: "proc.exec", Timestamp: base.Add(time.Second)},
+		{ID: "e3", SessionID: "s1", Kind: "proc.exec", Timestamp: base.Add(2 * time.Second)},
+	}
+	if err := st.AddEvents(events); err != nil {
+		t.Fatal(err)
+	}
+	// Re-ingesting the same event IDs must be idempotent.
+	if err := st.AddEvents(events[:2]); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.ListEvents(EventFilter{SessionID: "s1"}); len(got) != 3 {
+		t.Fatalf("expected 3 unique events, got %d", len(got))
+	}
+	got := st.ListEvents(EventFilter{SessionID: "s1", Limit: 2})
+	if len(got) != 2 || got[0].ID != "e2" || got[1].ID != "e3" {
+		t.Fatalf("expected last 2 events in ascending order, got %+v", got)
+	}
+	if st.Stats().Events != 3 {
+		t.Fatalf("unexpected stats: %+v", st.Stats())
+	}
+}
+
+func TestPostgresOptional(t *testing.T) {
+	dsn := os.Getenv("PRAESUL_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("set PRAESUL_TEST_POSTGRES_DSN to run the PostgreSQL store test")
+	}
+	st, err := New(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	a, err := st.CreateAgent(model.Agent{Name: "pg-agent-" + model.NewID("x")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := st.GetAgent(a.ID); !ok {
+		t.Fatal("agent not found in postgres")
+	}
+	if err := st.AddEvents([]model.Event{{ID: model.NewID("evt"), SessionID: "s", Kind: "proc.exec", Data: map[string]any{"k": "v"}}}); err != nil {
+		t.Fatal(err)
 	}
 }

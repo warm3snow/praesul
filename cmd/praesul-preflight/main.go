@@ -24,18 +24,22 @@ import (
 func main() {
 	fs := flag.NewFlagSet("praesul-preflight", flag.ContinueOnError)
 	listen := fs.String("listen", ":8081", "HTTP listen address")
-	data := fs.String("data", "./praesul-preflight-data.json", "store file path (empty for memory-only)")
+	dbDSN := fs.String("db", envOr("PRAESUL_DB", "./praesul-preflight.db"), "storage DSN: SQLite path (empty for in-memory) or postgres:// URL")
 	token := fs.String("token", os.Getenv("PRAESUL_TOKEN"), "bearer token for API auth")
 	admissionPolicy := fs.String("admission-policy", "", "YAML admission policy path")
+	scanWorkers := fs.Int("scan-workers", 2, "preflight async scan workers")
+	scanQueue := fs.Int("scan-queue", 64, "preflight async scan queue size")
+	scanTimeout := fs.Duration("scan-timeout", 5*time.Minute, "per-scan timeout")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		os.Exit(2)
 	}
 
-	st, err := store.New(*data)
+	st, err := store.New(*dbDSN)
 	if err != nil {
 		log.Fatalf("store: %v", err)
 	}
-	opts := preflight.Options{}
+	defer st.Close()
+	opts := preflight.Options{Workers: *scanWorkers, QueueSize: *scanQueue, ScanTimeout: *scanTimeout}
 	if *admissionPolicy != "" {
 		p, err := admission.LoadPolicy(*admissionPolicy)
 		if err != nil {
@@ -44,6 +48,7 @@ func main() {
 		opts.AdmissionPolicy = &p
 	}
 	eng := preflight.DefaultEngine(st, opts)
+	defer eng.Close()
 	apiSrv := api.New(api.Options{Store: st, Preflight: eng, Token: *token, Version: version.Version})
 	srv := &http.Server{Addr: *listen, Handler: apiSrv.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 
@@ -66,5 +71,11 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		fmt.Fprintf(os.Stderr, "shutdown: %v\n", err)
 	}
-	_ = st.Save()
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
 }

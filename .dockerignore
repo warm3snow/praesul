@@ -2,5 +2,8 @@
 bin
 dist
 *.out
-praesul-data*.json
+*.db
+*.db-wal
+*.db-shm
+praesul-spool
 vmlinux.h

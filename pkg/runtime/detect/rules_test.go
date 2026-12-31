@@ -106,3 +106,33 @@ func TestCustomRuleLoadingAndValidation(t *testing.T) {
 		t.Fatal("expected invalid regex error")
 	}
 }
+
+func TestRuleAllowlistAndDedupe(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	d, err := NewDetectorWithOptions([]Rule{{
+		ID: "RT-ALLOW-001", Title: "Marker", Description: "marker", Severity: model.SeverityHigh,
+		Kinds: []string{"proc.exec"}, Field: "cmdline", Pattern: "marker-allowed",
+		Allowlist: []string{`safe\.example`},
+	}}, DetectorOptions{DedupeWindow: time.Minute, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := model.Session{ID: "sess_allow"}
+	allowed := ev("proc.exec", map[string]any{"cmdline": "run marker-allowed against safe.example"})
+	if got := d.Evaluate(allowed, sess); hasTemplate(got, "RT-ALLOW-001") {
+		t.Fatalf("allowlisted value should not fire: %+v", got)
+	}
+	bad := ev("proc.exec", map[string]any{"cmdline": "run marker-allowed against evil.example"})
+	if got := d.Evaluate(bad, sess); !hasTemplate(got, "RT-ALLOW-001") {
+		t.Fatalf("expected rule to fire, got %+v", got)
+	}
+	// Duplicate within the window is suppressed.
+	if got := d.Evaluate(bad, sess); hasTemplate(got, "RT-ALLOW-001") {
+		t.Fatalf("expected duplicate alert to be suppressed, got %+v", got)
+	}
+	// After the window it fires again.
+	now = now.Add(2 * time.Minute)
+	if got := d.Evaluate(bad, sess); !hasTemplate(got, "RT-ALLOW-001") {
+		t.Fatalf("expected rule after dedupe window, got %+v", got)
+	}
+}

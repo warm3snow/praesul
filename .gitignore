@@ -2,7 +2,9 @@
 /dist/
 *.out
 *.test
-*.json.tmp
-praesul-data*.json
+*.db
+*.db-wal
+*.db-shm
+praesul-spool/
 .DS_Store
 coverage.txt

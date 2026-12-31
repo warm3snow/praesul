@@ -58,6 +58,7 @@ type Tracker struct {
 	byPID       map[int]string
 	ppid        map[int]int
 	named       map[string]string
+	sessionTTL  time.Duration
 }
 
 // NewTracker creates a tracker. lookupAgent resolves an agent name to a
@@ -74,6 +75,52 @@ func NewTracker(sigs []Signature, lookupAgent func(name string) (string, bool)) 
 		ppid:        map[int]int{},
 		named:       map[string]string{},
 	}
+}
+
+// SetSessionTTL configures how long an active session may stay idle before
+// CloseStale closes it. A non-positive duration disables stale reaping.
+func (t *Tracker) SetSessionTTL(d time.Duration) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.sessionTTL = d
+}
+
+// CloseStale closes active sessions that have not been seen within the TTL
+// and returns the closed sessions. This recovers sessions whose process exit
+// event was lost.
+func (t *Tracker) CloseStale(now time.Time) []model.Session {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.sessionTTL <= 0 {
+		return nil
+	}
+	var closed []model.Session
+	for id, st := range t.sessions {
+		if st.session.Status != "active" {
+			continue
+		}
+		last := st.session.LastSeenAt
+		if last.IsZero() {
+			last = st.session.StartedAt
+		}
+		if now.Sub(last) < t.sessionTTL {
+			continue
+		}
+		st.session.Status = "closed"
+		st.session.ClosedAt = now
+		closed = append(closed, st.session)
+		for pid, sid := range t.byPID {
+			if sid == id {
+				delete(t.byPID, pid)
+			}
+		}
+		for key, sid := range t.named {
+			if sid == id {
+				delete(t.named, key)
+			}
+		}
+	}
+	return closed
 }
 
 // Observe attributes an event and updates session lifecycle state.
@@ -115,14 +162,6 @@ func (t *Tracker) Observe(ev *model.Event) Observation {
 		}
 		return Observation{}
 	}
-}
-
-// EnsureNamed returns an existing or new session for a named LLM client (for
-// example a request observed by the LLM proxy without a process match).
-func (t *Tracker) EnsureNamed(host, agentName, cmdline string, ts time.Time) Observation {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.ensureNamedLocked(host, agentName, ts)
 }
 
 func (t *Tracker) ensureNamedLocked(host, agentName string, ts time.Time) Observation {

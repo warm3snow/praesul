@@ -37,7 +37,7 @@ func runPreflightCLI(args []string) error {
 	target := fs.String("target", "", "scan target: path, directory or URL")
 	agentID := fs.String("agent-id", "", "optional registered agent id")
 	agentVersion := fs.String("agent-version", "", "optional agent version")
-	data := fs.String("data", "", "optional store file path (persists findings/passport)")
+	dbDSN := fs.String("db", "", "optional storage DSN (SQLite path or postgres:// URL) to persist findings/passport")
 	admissionPolicy := fs.String("admission-policy", "", "YAML admission policy path")
 	format := fs.String("format", "json", "output format: json|sarif")
 	failOn := fs.String("fail-on", "reject", "exit non-zero on verdict: reject|conditional|none")
@@ -53,10 +53,11 @@ func runPreflightCLI(args []string) error {
 		return errors.New("--format must be json or sarif")
 	}
 
-	st, err := store.New(*data)
+	st, err := store.New(*dbDSN)
 	if err != nil {
 		return err
 	}
+	defer st.Close()
 	peOpts := preflight.Options{}
 	if *admissionPolicy != "" {
 		p, err := admission.LoadPolicy(*admissionPolicy)
@@ -66,6 +67,7 @@ func runPreflightCLI(args []string) error {
 		peOpts.AdmissionPolicy = &p
 	}
 	eng := preflight.DefaultEngine(st, peOpts)
+	defer eng.Close()
 	res, err := eng.Run(context.Background(), model.ScanRequest{
 		Kind:         model.ScanKind(strings.ToLower(*kind)),
 		AgentID:      *agentID,

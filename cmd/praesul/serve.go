@@ -23,15 +23,28 @@ import (
 	"github.com/warm3snow/praesul/pkg/version"
 )
 
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
 func runServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	listen := fs.String("listen", ":8080", "HTTP listen address")
-	data := fs.String("data", "./praesul-data.json", "store file path (empty for memory-only)")
+	dbDSN := fs.String("db", envOr("PRAESUL_DB", "./praesul.db"), "storage DSN: SQLite path (empty for in-memory) or postgres:// URL")
 	token := fs.String("token", os.Getenv("PRAESUL_TOKEN"), "bearer token for API auth (empty disables auth)")
 	host := fs.String("host", "", "host identifier for runtime events (default: hostname)")
 	admissionPolicy := fs.String("admission-policy", "", "YAML admission policy path")
+	scanWorkers := fs.Int("scan-workers", 2, "preflight async scan workers")
+	scanQueue := fs.Int("scan-queue", 64, "preflight async scan queue size")
+	scanTimeout := fs.Duration("scan-timeout", 5*time.Minute, "per-scan timeout")
 	rulesPath := fs.String("rules", "", "extra runtime detection rules YAML path")
 	responsePolicy := fs.String("response-policy", "", "YAML runtime response policy path")
+	enforceProcess := fs.String("enforce-process", "", "on policy block, signal the agent process: freeze|kill (opt-in)")
+	dedupeWindow := fs.Duration("dedupe-window", 60*time.Second, "runtime alert dedupe window (negative disables)")
+	sessionTTL := fs.Duration("session-ttl", 30*time.Minute, "runtime idle session TTL (negative disables)")
 	collect := fs.Bool("collect", false, "also run the local process collector")
 	ebpf := fs.Bool("ebpf", false, "also run the Linux eBPF collector (replaces the process collector)")
 	interval := fs.Duration("interval", time.Second, "process collector poll interval")
@@ -44,15 +57,16 @@ func runServe(args []string) error {
 		return err
 	}
 
-	st, err := store.New(*data)
+	st, err := store.New(*dbDSN)
 	if err != nil {
 		return err
 	}
+	defer st.Close()
 
 	opts := api.Options{Store: st, Token: *token, Version: version.Version}
 
 	if !*noPreflight {
-		peOpts := preflight.Options{}
+		peOpts := preflight.Options{Workers: *scanWorkers, QueueSize: *scanQueue, ScanTimeout: *scanTimeout}
 		if *admissionPolicy != "" {
 			p, err := admission.LoadPolicy(*admissionPolicy)
 			if err != nil {
@@ -61,11 +75,19 @@ func runServe(args []string) error {
 			peOpts.AdmissionPolicy = &p
 		}
 		opts.Preflight = preflight.DefaultEngine(st, peOpts)
+		defer opts.Preflight.Close()
 	}
 
 	var re *runtime.Engine
 	if !*noRuntime {
-		cfg := runtime.Config{Host: *host}
+		cfg := runtime.Config{Host: *host, DedupeWindow: *dedupeWindow, SessionTTL: *sessionTTL}
+		if *enforceProcess != "" {
+			enf, err := response.NewProcessEnforcer(*enforceProcess)
+			if err != nil {
+				return err
+			}
+			cfg.Enforcer = enf
+		}
 		if *rulesPath != "" {
 			rules, err := detect.LoadRules(*rulesPath)
 			if err != nil {
@@ -113,7 +135,7 @@ func runServe(args []string) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("praesul %s listening on %s (preflight=%v runtime=%v data=%q)", version.Version, *listen, opts.Preflight != nil, opts.Runtime != nil, *data)
+		log.Printf("praesul %s listening on %s (preflight=%v runtime=%v db=%q)", version.Version, *listen, opts.Preflight != nil, opts.Runtime != nil, *dbDSN)
 		errCh <- srv.ListenAndServe()
 	}()
 
@@ -133,9 +155,6 @@ func runServe(args []string) error {
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("shutdown: %w", err)
-	}
-	if err := st.Save(); err != nil {
-		return err
 	}
 	return nil
 }

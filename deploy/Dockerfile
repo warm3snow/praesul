@@ -18,4 +18,4 @@ USER praesul
 WORKDIR /data
 EXPOSE 8080
 ENTRYPOINT ["praesul"]
-CMD ["serve", "--listen", ":8080", "--data", "/data/praesul-data.json"]
+CMD ["serve", "--listen", ":8080", "--db", "/data/praesul.db"]

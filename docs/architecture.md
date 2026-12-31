@@ -17,7 +17,7 @@ cmd/praesul-runtime      Runtime Engine standalone service or host agent
 
 pkg/model                Unified data model (agents, versions, scans, findings, passports,
                          sessions, events, alerts, approvals, evidence, inventory)
-pkg/store                Thread-safe JSON-file/memory store
+pkg/store                GORM store: SQLite (dev/tests, pure-Go) / PostgreSQL (prod)
 pkg/core/api             HTTP control plane (agents, preflight, runtime, approvals, metrics)
 pkg/preflight            Engine orchestration, admission gate, SARIF
   ├── agent              Black-box red-team scanner (OpenAI-compatible API)
@@ -41,7 +41,7 @@ pkg/runtime              Engine pipeline (ingest → detect → respond → evid
 
 ## Preflight data flow
 
-1. `POST /api/v1/preflight/scans` (or `/agents/{id}/preflight`) creates a `ScanRun` with status `running`.
+1. `POST /api/v1/preflight/scans` (or `/agents/{id}/preflight`) creates a `ScanRun`. Synchronous by default; `?async=true` queues it (`status=queued`) for the bounded worker pool and returns 202. Each scan has a per-task timeout; scan options are redacted before persistence.
 2. The selected scanner runs:
    - `agent` / `model`: probes an OpenAI-compatible endpoint, evaluates canaries/keywords.
    - `mcp`: parses JSON config, walks source files, or performs MCP `initialize` + `tools/list`.
@@ -64,12 +64,14 @@ pkg/runtime              Engine pipeline (ingest → detect → respond → evid
    - Child processes inherit the parent session via PID/PPID tracking.
    - Registered agents (`store.FindAgentByName`) bind `agent_id`; unregistered agents are marked `shadow=true`.
    - Named LLM clients (from proxy headers) get deduplicated sessions per host+name.
-   - Root process exit closes the session.
+   - Root process exit closes the session; idle sessions are reaped after the TTL (`--session-ttl`, default 30m) to recover lost exit events.
 3. Detection (`pkg/runtime/detect`) evaluates regex rules on event fields plus stateful rules:
    - `RT-LLM-004` when a shadow session makes an LLM request.
    - `RT-CHAIN-001` when a shell/network exec follows LLM interaction in the same session.
-4. Response (`pkg/runtime/response`) decides `alert`, `require_approval` (HITL) or `block` (enforce mode). Blocking records a `policy.deny` event.
-5. The engine persists events, session updates, alerts, runtime findings (same `Finding` model with `source=runtime`), approvals, and appends every attributed event to a per-session hash-chained `EvidencePackage`.
+4. Detection supports per-rule allowlists and a dedupe window (`--dedupe-window`, default 60s) to suppress repeated alerts for the same rule/session/target.
+5. Response (`pkg/runtime/response`) decides `alert`, `require_approval` (HITL) or `block` (enforce mode). Blocking records a `policy.deny` event; an optional enforcer (`--enforce-process freeze|kill`) performs a real process action and records `policy.enforce`.
+6. The engine persists events, session updates, alerts, runtime findings (same `Finding` model with `source=runtime`), approvals, and appends every attributed event to a per-session hash-chained `EvidencePackage`.
+7. Remote agents forward events to `/api/v1/runtime/ingest`; when core is unreachable they spool batches to a local disk FIFO and replay them on recovery.
 
 ## Correlation model
 
@@ -99,14 +101,17 @@ For host-level process visibility, run `praesul-runtime` directly on the host (o
 ## Design decisions and limits
 
 - **Observe-first**: default response policy never blocks; critical alerts open HITL approvals.
-- **File-backed store**: single JSON document with atomic rename; suitable for MVP/dev. Concurrent high-volume runtime ingest should move to a database.
-- **LLM tap**: reverse proxy buffers responses (including SSE) before returning; it is for observation, not a low-latency streaming gateway. It captures the common OpenAI chat-completions shape; Anthropic-style APIs can be added as additional parsers.
+- **Store**: GORM with SQLite (pure-Go driver) for dev/tests and PostgreSQL for production; events are batch-inserted idempotently. ClickHouse as an optional event backend is not implemented yet.
+- **LLM tap**: reverse proxy streams responses (including SSE) through to the client while capturing a bounded copy incrementally. It captures the common OpenAI chat-completions shape; Anthropic-style APIs can be added as additional parsers.
+- **Agent forwarding**: disk spool with bounded batch count; replay is FIFO and stops on the first failure to preserve ordering.
+- **Preflight async queue**: bounded worker pool + queue; queue overflow returns `ErrQueueFull` (HTTP 503) and records a failed run. Per-scan timeout defaults to 5m.
+- **Enforcement**: opt-in process freeze/kill; default remains observe-first with HITL.
 - **eBPF**: CO-RE object built against BTF in Docker; requires root/CAP_BPF; x86_64 prebuilt.
-- **No external service dependencies**: only `gopkg.in/yaml.v3`, `github.com/cilium/ebpf` and `golang.org/x/sys`.
+- **Dependencies**: `gopkg.in/yaml.v3`, `github.com/cilium/ebpf`, `golang.org/x/sys`, `gorm.io/gorm` with SQLite/PostgreSQL drivers.
 
 ## Roadmap
 
-1. Postgres store, multi-tenant RBAC, OIDC auth, HA leadership (as in the original platform design).
+1. ClickHouse event backend, multi-tenant RBAC, OIDC auth, HA leadership.
 2. Kubernetes metadata enrichment (cgroup → pod/namespace/container).
 3. TLS uprobe capture for LLM traffic without proxy (AgentSight-style).
 4. Agent identity/delegation (OAuth token exchange, SPIFFE, ReBAC), MCP/A2A gateway.

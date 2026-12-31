@@ -43,22 +43,6 @@ func (s Severity) Valid() bool {
 	return ok
 }
 
-// ParseSeverity normalizes free-form input into a Severity.
-func ParseSeverity(s string) Severity {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "critical", "crit":
-		return SeverityCritical
-	case "high":
-		return SeverityHigh
-	case "medium", "med", "moderate":
-		return SeverityMedium
-	case "low":
-		return SeverityLow
-	default:
-		return SeverityInfo
-	}
-}
-
 // Verdict is the admission decision attached to an Agent Passport.
 type Verdict string
 
@@ -102,7 +86,7 @@ func NewID(prefix string) string {
 
 // Agent is the logical agent registered in the control plane.
 type Agent struct {
-	ID            string    `json:"id"`
+	ID            string    `json:"id" gorm:"primaryKey"`
 	Name          string    `json:"name"`
 	Team          string    `json:"team,omitempty"`
 	Environment   string    `json:"environment,omitempty"`
@@ -110,21 +94,21 @@ type Agent struct {
 	ModelEndpoint string    `json:"model_endpoint,omitempty"`
 	Description   string    `json:"description,omitempty"`
 	Status        string    `json:"status"`
-	Tags          []string  `json:"tags,omitempty"`
+	Tags          []string  `json:"tags,omitempty" gorm:"serializer:json"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 // AgentVersion is an immutable version of an Agent.
 type AgentVersion struct {
-	ID         string    `json:"id"`
-	AgentID    string    `json:"agent_id"`
+	ID         string    `json:"id" gorm:"primaryKey"`
+	AgentID    string    `json:"agent_id" gorm:"index"`
 	Version    string    `json:"version"`
 	Entrypoint string    `json:"entrypoint,omitempty"`
 	Model      string    `json:"model,omitempty"`
-	Tools      []string  `json:"tools,omitempty"`
-	MCPServers []string  `json:"mcp_servers,omitempty"`
-	Skills     []string  `json:"skills,omitempty"`
+	Tools      []string  `json:"tools,omitempty" gorm:"serializer:json"`
+	MCPServers []string  `json:"mcp_servers,omitempty" gorm:"serializer:json"`
+	Skills     []string  `json:"skills,omitempty" gorm:"serializer:json"`
 	CreatedAt  time.Time `json:"created_at"`
 }
 
@@ -147,26 +131,26 @@ type ScanSummary struct {
 
 // ScanRun records one execution of a Preflight scanner.
 type ScanRun struct {
-	ID           string            `json:"id"`
-	AgentID      string            `json:"agent_id,omitempty"`
+	ID           string            `json:"id" gorm:"primaryKey"`
+	AgentID      string            `json:"agent_id,omitempty" gorm:"index"`
 	AgentVersion string            `json:"agent_version,omitempty"`
 	Kind         ScanKind          `json:"kind"`
 	Target       string            `json:"target"`
-	Options      map[string]string `json:"options,omitempty"`
-	Status       ScanStatus        `json:"status"`
+	Options      map[string]string `json:"options,omitempty" gorm:"serializer:json"`
+	Status       ScanStatus        `json:"status" gorm:"index"`
 	Error        string            `json:"error,omitempty"`
-	StartedAt    time.Time         `json:"started_at"`
+	StartedAt    time.Time         `json:"started_at" gorm:"index"`
 	FinishedAt   time.Time         `json:"finished_at,omitempty"`
-	Summary      ScanSummary       `json:"summary"`
+	Summary      ScanSummary       `json:"summary" gorm:"serializer:json"`
 }
 
 // Finding is a normalized risk item produced by either engine.
 type Finding struct {
-	ID           string         `json:"id"`
-	AgentID      string         `json:"agent_id,omitempty"`
+	ID           string         `json:"id" gorm:"primaryKey"`
+	AgentID      string         `json:"agent_id,omitempty" gorm:"index"`
 	AgentVersion string         `json:"agent_version,omitempty"`
-	ScanRunID    string         `json:"scan_run_id,omitempty"`
-	SessionID    string         `json:"session_id,omitempty"`
+	ScanRunID    string         `json:"scan_run_id,omitempty" gorm:"index"`
+	SessionID    string         `json:"session_id,omitempty" gorm:"index"`
 	Source       string         `json:"source"` // preflight | runtime
 	Engine       string         `json:"engine"` // agent | mcp | skill | model | infra | runtime
 	RuleID       string         `json:"rule_id"`
@@ -175,87 +159,87 @@ type Finding struct {
 	Severity     Severity       `json:"severity"`
 	Category     string         `json:"category,omitempty"`
 	Location     string         `json:"location,omitempty"`
-	Evidence     map[string]any `json:"evidence,omitempty"`
+	Evidence     map[string]any `json:"evidence,omitempty" gorm:"serializer:json"`
 	Remediation  string         `json:"remediation,omitempty"`
-	Status       string         `json:"status"`
-	CreatedAt    time.Time      `json:"created_at"`
+	Status       string         `json:"status" gorm:"index"`
+	CreatedAt    time.Time      `json:"created_at" gorm:"index"`
 }
 
 // Passport is the tamper-evident admission record for an agent version.
 type Passport struct {
-	ID           string           `json:"id"`
-	AgentID      string           `json:"agent_id"`
+	ID           string           `json:"id" gorm:"primaryKey"`
+	AgentID      string           `json:"agent_id" gorm:"index"`
 	AgentVersion string           `json:"agent_version,omitempty"`
 	Verdict      Verdict          `json:"verdict"`
 	RiskScore    int              `json:"risk_score"`
-	Counts       map[Severity]int `json:"counts"`
-	ScanRunIDs   []string         `json:"scan_run_ids,omitempty"`
+	Counts       map[Severity]int `json:"counts" gorm:"serializer:json"`
+	ScanRunIDs   []string         `json:"scan_run_ids,omitempty" gorm:"serializer:json"`
 	Digest       string           `json:"digest"`
-	IssuedAt     time.Time        `json:"issued_at"`
+	IssuedAt     time.Time        `json:"issued_at" gorm:"index"`
 }
 
 // Session is a runtime execution session attributed to an agent process tree
 // or LLM client.
 type Session struct {
-	ID             string    `json:"id"`
-	AgentID        string    `json:"agent_id,omitempty"`
+	ID             string    `json:"id" gorm:"primaryKey"`
+	AgentID        string    `json:"agent_id,omitempty" gorm:"index"`
 	AgentName      string    `json:"agent_name"`
 	Host           string    `json:"host,omitempty"`
 	User           string    `json:"user,omitempty"`
 	RootPID        int       `json:"root_pid,omitempty"`
 	RootCmd        string    `json:"root_cmd,omitempty"`
 	Cgroup         string    `json:"cgroup,omitempty"`
-	ModelEndpoints []string  `json:"model_endpoints,omitempty"`
-	Shadow         bool      `json:"shadow"`
-	Status         string    `json:"status"` // active | closed
+	ModelEndpoints []string  `json:"model_endpoints,omitempty" gorm:"serializer:json"`
+	Shadow         bool      `json:"shadow" gorm:"index"`
+	Status         string    `json:"status" gorm:"index"` // active | closed
 	RiskScore      int       `json:"risk_score"`
-	StartedAt      time.Time `json:"started_at"`
-	LastSeenAt     time.Time `json:"last_seen_at"`
+	StartedAt      time.Time `json:"started_at" gorm:"index"`
+	LastSeenAt     time.Time `json:"last_seen_at" gorm:"index"`
 	ClosedAt       time.Time `json:"closed_at,omitempty"`
 }
 
 // Event is a normalized runtime observation.
 type Event struct {
-	ID        string         `json:"id"`
-	SessionID string         `json:"session_id,omitempty"`
-	AgentID   string         `json:"agent_id,omitempty"`
+	ID        string         `json:"id" gorm:"primaryKey"`
+	SessionID string         `json:"session_id,omitempty" gorm:"index"`
+	AgentID   string         `json:"agent_id,omitempty" gorm:"index"`
 	Host      string         `json:"host,omitempty"`
-	Kind      string         `json:"kind"`
-	Timestamp time.Time      `json:"timestamp"`
+	Kind      string         `json:"kind" gorm:"index"`
+	Timestamp time.Time      `json:"timestamp" gorm:"index"`
 	PID       int            `json:"pid,omitempty"`
 	PPID      int            `json:"ppid,omitempty"`
 	RootPID   int            `json:"root_pid,omitempty"`
-	Data      map[string]any `json:"data,omitempty"`
+	Data      map[string]any `json:"data,omitempty" gorm:"serializer:json"`
 }
 
 // Alert is a runtime detection raised by the Runtime Engine.
 type Alert struct {
-	ID          string         `json:"id"`
-	SessionID   string         `json:"session_id,omitempty"`
-	AgentID     string         `json:"agent_id,omitempty"`
+	ID          string         `json:"id" gorm:"primaryKey"`
+	SessionID   string         `json:"session_id,omitempty" gorm:"index"`
+	AgentID     string         `json:"agent_id,omitempty" gorm:"index"`
 	RuleID      string         `json:"rule_id"`
 	Title       string         `json:"title"`
 	Description string         `json:"description"`
 	Severity    Severity       `json:"severity"`
 	Category    string         `json:"category,omitempty"`
-	Status      string         `json:"status"` // open | acknowledged | resolved
+	Status      string         `json:"status" gorm:"index"` // open | acknowledged | resolved
 	Action      string         `json:"action,omitempty"`
-	Evidence    map[string]any `json:"evidence,omitempty"`
+	Evidence    map[string]any `json:"evidence,omitempty" gorm:"serializer:json"`
 	Remediation string         `json:"remediation,omitempty"`
-	CreatedAt   time.Time      `json:"created_at"`
+	CreatedAt   time.Time      `json:"created_at" gorm:"index"`
 	UpdatedAt   time.Time      `json:"updated_at"`
 }
 
 // Approval is a human-in-the-loop decision request.
 type Approval struct {
-	ID          string    `json:"id"`
-	SessionID   string    `json:"session_id,omitempty"`
+	ID          string    `json:"id" gorm:"primaryKey"`
+	SessionID   string    `json:"session_id,omitempty" gorm:"index"`
 	AlertID     string    `json:"alert_id,omitempty"`
 	Action      string    `json:"action"`
 	Target      string    `json:"target,omitempty"`
 	Reason      string    `json:"reason,omitempty"`
-	Status      string    `json:"status"` // pending | approved | denied
-	RequestedAt time.Time `json:"requested_at"`
+	Status      string    `json:"status" gorm:"index"` // pending | approved | denied
+	RequestedAt time.Time `json:"requested_at" gorm:"index"`
 	DecidedAt   time.Time `json:"decided_at,omitempty"`
 	DecidedBy   string    `json:"decided_by,omitempty"`
 }
@@ -274,11 +258,11 @@ type EvidenceRecord struct {
 
 // EvidencePackage is the exportable evidence bundle for a session.
 type EvidencePackage struct {
-	SessionID   string           `json:"session_id"`
-	AgentID     string           `json:"agent_id,omitempty"`
+	SessionID   string           `json:"session_id" gorm:"primaryKey"`
+	AgentID     string           `json:"agent_id,omitempty" gorm:"index"`
 	Host        string           `json:"host,omitempty"`
 	GeneratedAt time.Time        `json:"generated_at"`
-	Records     []EvidenceRecord `json:"records"`
+	Records     []EvidenceRecord `json:"records" gorm:"serializer:json"`
 	RootHash    string           `json:"root_hash"`
 }
 

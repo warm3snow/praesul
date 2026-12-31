@@ -4,13 +4,16 @@
 package api
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/warm3snow/praesul/pkg/model"
 	"github.com/warm3snow/praesul/pkg/preflight"
@@ -155,6 +158,14 @@ func (s *Server) requireRuntime(w http.ResponseWriter) bool {
 // ---------- meta ----------
 
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
+	if s.opts.Store != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+		defer cancel()
+		if err := s.opts.Store.Ping(ctx); err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "degraded", "version": s.opts.Version, "error": err.Error()})
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "version": s.opts.Version})
 }
 
@@ -183,6 +194,29 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, g := range gauges {
 		fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s gauge\n%s %d\n", g.name, g.help, g.name, g.name, g.val)
+	}
+	extra := map[string]int64{}
+	if s.opts.Runtime != nil {
+		for k, v := range s.opts.Runtime.Metrics() {
+			extra[k] = v
+		}
+	}
+	if s.opts.Preflight != nil {
+		for k, v := range s.opts.Preflight.Metrics() {
+			extra[k] = v
+		}
+	}
+	names := make([]string, 0, len(extra))
+	for name := range extra {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		typ := "counter"
+		if strings.Contains(name, "queue_depth") || strings.Contains(name, "queue_capacity") {
+			typ = "gauge"
+		}
+		fmt.Fprintf(w, "# TYPE %s %s\n%s %d\n", name, typ, name, extra[name])
 	}
 }
 
@@ -364,6 +398,19 @@ func (s *Server) runScan(w http.ResponseWriter, r *http.Request, req model.ScanR
 			writeError(w, http.StatusNotFound, "not_found", "agent not found")
 			return
 		}
+	}
+	if r.URL.Query().Get("async") == "true" {
+		run, err := s.opts.Preflight.Submit(req)
+		if err != nil {
+			if errors.Is(err, preflight.ErrQueueFull) {
+				writeError(w, http.StatusServiceUnavailable, "queue_full", err.Error())
+				return
+			}
+			writeError(w, http.StatusUnprocessableEntity, "scan_failed", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{"run": run})
+		return
 	}
 	res, err := s.opts.Preflight.Run(r.Context(), req)
 	if err != nil {

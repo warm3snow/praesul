@@ -43,8 +43,6 @@ func NewEBPFCollector() (*EBPFCollector, error) {
 	return &EBPFCollector{}, nil
 }
 
-func (c *EBPFCollector) Name() string { return "ebpf" }
-
 // Start loads the BPF object, attaches tracepoints and reads the ring buffer
 // until the context is canceled.
 func (c *EBPFCollector) Start(ctx context.Context, emit EventFunc) error {

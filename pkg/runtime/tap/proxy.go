@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/warm3snow/praesul/pkg/model"
@@ -35,11 +36,32 @@ type Options struct {
 	Authorize func(r *http.Request, body []byte) error
 }
 
+// Stats is a snapshot of tap counters.
+type Stats struct {
+	Requests       int64 `json:"requests"`
+	Blocked        int64 `json:"blocked"`
+	UpstreamErrors int64 `json:"upstream_errors"`
+	Streams        int64 `json:"streams"`
+	BytesRequest   int64 `json:"bytes_request"`
+	BytesResponse  int64 `json:"bytes_response"`
+	Events         int64 `json:"events"`
+}
+
 // Proxy forwards LLM API requests to Upstream and emits llm.request /
-// llm.response events.
+// llm.response events. Responses are streamed through to the client while
+// being captured incrementally, so SSE latency is not affected.
 type Proxy struct {
-	opts Options
-	base *url.URL
+	opts   Options
+	base   *url.URL
+	client *http.Client
+
+	requests       atomic.Int64
+	blocked        atomic.Int64
+	upstreamErrors atomic.Int64
+	streams        atomic.Int64
+	bytesRequest   atomic.Int64
+	bytesResponse  atomic.Int64
+	events         atomic.Int64
 }
 
 // New validates the upstream URL and returns a proxy.
@@ -51,21 +73,46 @@ func New(opts Options) (*Proxy, error) {
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return nil, fmt.Errorf("invalid tap upstream URL %q", opts.Upstream)
 	}
-	return &Proxy{opts: opts, base: u}, nil
+	client := opts.Client
+	if client == nil {
+		client = &http.Client{Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			ResponseHeaderTimeout: 60 * time.Second,
+			IdleConnTimeout:       90 * time.Second,
+			MaxIdleConnsPerHost:   16,
+		}}
+	}
+	return &Proxy{opts: opts, base: u, client: client}, nil
+}
+
+// Stats returns a snapshot of proxy counters.
+func (p *Proxy) Stats() Stats {
+	return Stats{
+		Requests:       p.requests.Load(),
+		Blocked:        p.blocked.Load(),
+		UpstreamErrors: p.upstreamErrors.Load(),
+		Streams:        p.streams.Load(),
+		BytesRequest:   p.bytesRequest.Load(),
+		BytesResponse:  p.bytesResponse.Load(),
+		Events:         p.events.Load(),
+	}
 }
 
 func (p *Proxy) emit(ev model.Event) {
+	p.events.Add(1)
 	if p.opts.OnEvent != nil {
 		p.opts.OnEvent(ev)
 	}
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	p.requests.Add(1)
 	body, err := readLimited(r.Body, maxRequestBody)
 	if err != nil {
 		writeJSONError(w, http.StatusRequestEntityTooLarge, err.Error())
 		return
 	}
+	p.bytesRequest.Add(int64(len(body)))
 
 	llm := parseLLMRequest(r.URL.Path, body)
 	sid := strings.TrimSpace(r.Header.Get("X-Praesul-Session"))
@@ -81,6 +128,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					"session_id": sid, "agent": agent, "model": llm.Model,
 				},
 			}
+			p.blocked.Add(1)
 			p.emit(deny)
 			writeJSONError(w, http.StatusForbidden, "blocked by praesul runtime policy: "+err.Error())
 			return
@@ -126,12 +174,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	outReq.Header.Del("Host")
 	outReq.ContentLength = int64(len(body))
 
-	client := p.opts.Client
-	if client == nil {
-		client = &http.Client{Timeout: 120 * time.Second}
-	}
-	resp, err := client.Do(outReq)
+	started := time.Now()
+	resp, err := p.client.Do(outReq)
 	if err != nil {
+		p.upstreamErrors.Add(1)
 		if llm.OK {
 			p.emit(model.Event{
 				ID: model.NewID("evt"), Host: p.opts.Host, Kind: "llm.response", Timestamp: time.Now().UTC(), PID: pid,
@@ -145,32 +191,63 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer resp.Body.Close()
-	respBody, err := readLimited(resp.Body, maxResponseBody)
-	if err != nil {
-		writeJSONError(w, http.StatusBadGateway, err.Error())
-		return
+
+	contentType := resp.Header.Get("Content-Type")
+	isStream := llm.Stream || strings.Contains(strings.ToLower(contentType), "text/event-stream")
+	if isStream {
+		p.streams.Add(1)
 	}
 
+	// Stream the upstream response to the client chunk by chunk while
+	// capturing a bounded copy for parsing. This preserves SSE latency.
 	copyResponseHeaders(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
-	_, _ = w.Write(respBody)
-	if f, ok := w.(http.Flusher); ok {
-		f.Flush()
+	flusher, _ := w.(http.Flusher)
+	capture := &captureBuffer{limit: maxResponseBody}
+	buf := make([]byte, 32*1024)
+	var streamErr error
+	var bytesOut int64
+	for {
+		n, rerr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				streamErr = werr
+				break
+			}
+			capture.Write(buf[:n])
+			bytesOut += int64(n)
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		if rerr != nil {
+			if !errors.Is(rerr, io.EOF) {
+				streamErr = rerr
+			}
+			break
+		}
 	}
+	p.bytesResponse.Add(bytesOut)
 
 	if llm.OK {
-		text, toolCalls, usage := parseLLMResponse(resp.Header.Get("Content-Type"), respBody)
+		text, toolCalls, usage := parseLLMResponse(contentType, capture.Bytes())
+		data := map[string]any{
+			"model":      llm.Model,
+			"endpoint":   r.URL.Path,
+			"status":     resp.StatusCode,
+			"response":   truncate(text, maxCapturedText),
+			"tool_calls": truncate(toolCalls, maxCapturedText),
+			"usage":      usage,
+			"stream":     isStream,
+			"bytes":      bytesOut,
+			"latency_ms": time.Since(started).Milliseconds(),
+		}
+		if streamErr != nil {
+			data["error"] = streamErr.Error()
+		}
 		ev := model.Event{
 			ID: model.NewID("evt"), Host: p.opts.Host, Kind: "llm.response", Timestamp: time.Now().UTC(), PID: pid,
-			Data: map[string]any{
-				"model":      llm.Model,
-				"endpoint":   r.URL.Path,
-				"status":     resp.StatusCode,
-				"response":   truncate(text, maxCapturedText),
-				"tool_calls": truncate(toolCalls, maxCapturedText),
-				"usage":      usage,
-				"stream":     llm.Stream,
-			},
+			Data: data,
 		}
 		if sid != "" {
 			ev.Data["session_id"] = sid
@@ -181,6 +258,27 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.emit(ev)
 	}
 }
+
+// captureBuffer keeps at most limit bytes written to it while always
+// reporting the full write as accepted.
+type captureBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (c *captureBuffer) Write(p []byte) (int, error) {
+	if c.buf.Len() < c.limit {
+		remain := c.limit - c.buf.Len()
+		if len(p) > remain {
+			c.buf.Write(p[:remain])
+		} else {
+			c.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+func (c *captureBuffer) Bytes() []byte { return c.buf.Bytes() }
 
 type llmRequestInfo struct {
 	OK           bool

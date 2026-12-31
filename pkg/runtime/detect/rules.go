@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -30,7 +31,11 @@ type Rule struct {
 	Field       string         `yaml:"field" json:"field"`
 	Pattern     string         `yaml:"pattern" json:"pattern"`
 	Remediation string         `yaml:"remediation,omitempty" json:"remediation,omitempty"`
-	re          *regexp.Regexp
+	// Allowlist suppresses the rule when the matched value matches any of
+	// these regular expressions (for example known-safe commands or paths).
+	Allowlist []string `yaml:"allowlist,omitempty" json:"allowlist,omitempty"`
+	re        *regexp.Regexp
+	allowRe   []*regexp.Regexp
 }
 
 // AlertTemplate is a rule match before it is persisted as an alert.
@@ -159,11 +164,25 @@ func LoadRules(path string) ([]Rule, error) {
 	return list, nil
 }
 
+// DetectorOptions tunes detector behavior.
+type DetectorOptions struct {
+	// DedupeWindow suppresses repeated alerts for the same rule/session/target
+	// within the window. Zero uses the 60s default; a negative value disables
+	// deduplication.
+	DedupeWindow time.Duration
+	// Now overrides the clock (used by tests).
+	Now func() time.Time
+}
+
 // Detector evaluates rules and keeps per-session correlation state.
 type Detector struct {
-	mu    sync.Mutex
-	rules []Rule
-	state map[string]*sessionState
+	mu        sync.Mutex
+	rules     []Rule
+	state     map[string]*sessionState
+	dedupe    map[string]time.Time
+	dedupeWin time.Duration
+	now       func() time.Time
+	evalCount int
 }
 
 type sessionState struct {
@@ -172,6 +191,11 @@ type sessionState struct {
 
 // NewDetector compiles the built-in rules plus optional extra rules.
 func NewDetector(extra []Rule) (*Detector, error) {
+	return NewDetectorWithOptions(extra, DetectorOptions{})
+}
+
+// NewDetectorWithOptions compiles rules with explicit detector options.
+func NewDetectorWithOptions(extra []Rule, opts DetectorOptions) (*Detector, error) {
 	all := append(BuiltinRules(), extra...)
 	seen := map[string]bool{}
 	compiled := make([]Rule, 0, len(all))
@@ -190,13 +214,36 @@ func NewDetector(extra []Rule) (*Detector, error) {
 		if err != nil {
 			return nil, fmt.Errorf("rule %q: %w", r.ID, err)
 		}
+		for _, p := range r.Allowlist {
+			are, err := regexp.Compile(p)
+			if err != nil {
+				return nil, fmt.Errorf("rule %q allowlist: %w", r.ID, err)
+			}
+			r.allowRe = append(r.allowRe, are)
+		}
 		if !r.Severity.Valid() {
 			r.Severity = model.SeverityMedium
 		}
 		r.re = re
 		compiled = append(compiled, r)
 	}
-	return &Detector{rules: compiled, state: map[string]*sessionState{}}, nil
+	win := opts.DedupeWindow
+	if win == 0 {
+		win = 60 * time.Second
+	} else if win < 0 {
+		win = 0
+	}
+	now := opts.Now
+	if now == nil {
+		now = func() time.Time { return time.Now().UTC() }
+	}
+	return &Detector{
+		rules:     compiled,
+		state:     map[string]*sessionState{},
+		dedupe:    map[string]time.Time{},
+		dedupeWin: win,
+		now:       now,
+	}, nil
 }
 
 // Evaluate runs all rules against an event and session.
@@ -216,6 +263,12 @@ func (d *Detector) Evaluate(ev model.Event, sess model.Session) []AlertTemplate 
 		st.sawLLM = true
 	}
 
+	now := d.now()
+	d.evalCount++
+	if d.evalCount%512 == 0 {
+		d.cleanupDedupeLocked(now)
+	}
+
 	var out []AlertTemplate
 	for _, r := range d.rules {
 		if !kindMatches(r.Kinds, ev.Kind) {
@@ -225,18 +278,60 @@ func (d *Detector) Evaluate(ev model.Event, sess model.Session) []AlertTemplate 
 		if !ok || val == "" || !r.re.MatchString(val) {
 			continue
 		}
+		if r.allowlisted(val) {
+			continue
+		}
+		if !d.allowAlertLocked(r.ID, ev, val, now) {
+			continue
+		}
 		out = append(out, AlertTemplate{Rule: r, Evidence: buildEvidence(ev, r, val)})
 	}
 
 	if sess.Shadow && ev.Kind == "llm.request" {
-		out = append(out, AlertTemplate{Rule: shadowLLMRule, Evidence: buildEvidence(ev, shadowLLMRule, "")})
+		if d.allowAlertLocked(shadowLLMRule.ID, ev, "", now) {
+			out = append(out, AlertTemplate{Rule: shadowLLMRule, Evidence: buildEvidence(ev, shadowLLMRule, "")})
+		}
 	}
 	if sawLLM && ev.Kind == "proc.exec" {
 		if cmd, _ := ev.Data["cmdline"].(string); cmd != "" && chainExecRe.MatchString(cmd) {
-			out = append(out, AlertTemplate{Rule: chainRule, Evidence: buildEvidence(ev, chainRule, cmd)})
+			if d.allowAlertLocked(chainRule.ID, ev, cmd, now) {
+				out = append(out, AlertTemplate{Rule: chainRule, Evidence: buildEvidence(ev, chainRule, cmd)})
+			}
 		}
 	}
 	return out
+}
+
+func (r Rule) allowlisted(val string) bool {
+	for _, re := range r.allowRe {
+		if re.MatchString(val) {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *Detector) allowAlertLocked(ruleID string, ev model.Event, val string, now time.Time) bool {
+	if d.dedupeWin <= 0 {
+		return true
+	}
+	key := ruleID + "|" + ev.SessionID + "|" + ev.Host + "|" + val
+	if last, ok := d.dedupe[key]; ok && now.Sub(last) < d.dedupeWin {
+		return false
+	}
+	d.dedupe[key] = now
+	return true
+}
+
+func (d *Detector) cleanupDedupeLocked(now time.Time) {
+	if d.dedupeWin <= 0 {
+		return
+	}
+	for k, ts := range d.dedupe {
+		if now.Sub(ts) >= d.dedupeWin {
+			delete(d.dedupe, k)
+		}
+	}
 }
 
 func kindMatches(kinds []string, kind string) bool {

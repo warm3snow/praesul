@@ -75,9 +75,6 @@ func NewManager(p Policy) *Manager {
 	return &Manager{policy: p}
 }
 
-// Policy returns the active policy.
-func (m *Manager) Policy() Policy { return m.policy }
-
 // Decide maps an alert severity to a response action.
 func (m *Manager) Decide(alert model.Alert) Decision {
 	sev := string(alert.Severity)

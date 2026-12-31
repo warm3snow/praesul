@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/warm3snow/praesul/pkg/model"
@@ -26,6 +27,14 @@ type Config struct {
 	Signatures []attribution.Signature
 	ExtraRules []detect.Rule
 	Policy     response.Policy
+	// DedupeWindow suppresses repeated alerts for the same rule/session/target.
+	// Zero uses the detector default (60s); negative disables deduplication.
+	DedupeWindow time.Duration
+	// SessionTTL closes idle sessions whose exit event was lost. Zero uses 30m;
+	// negative disables stale session reaping.
+	SessionTTL time.Duration
+	// Enforcer optionally performs a real action when a policy block fires.
+	Enforcer response.Enforcer
 }
 
 // Engine is the runtime detection and response pipeline.
@@ -34,8 +43,14 @@ type Engine struct {
 	tracker   *attribution.Tracker
 	detector  *detect.Detector
 	responder *response.Manager
+	enforcer  response.Enforcer
 	host      string
 	mu        sync.Mutex
+
+	eventsIngested atomic.Int64
+	alertsCreated  atomic.Int64
+	blocked        atomic.Int64
+	enforced       atomic.Int64
 }
 
 // NewEngine creates a Runtime Engine bound to a store.
@@ -47,7 +62,7 @@ func NewEngine(st *store.Store, cfg Config) (*Engine, error) {
 	if host == "" {
 		host, _ = os.Hostname()
 	}
-	det, err := detect.NewDetector(cfg.ExtraRules)
+	det, err := detect.NewDetectorWithOptions(cfg.ExtraRules, detect.DetectorOptions{DedupeWindow: cfg.DedupeWindow})
 	if err != nil {
 		return nil, err
 	}
@@ -62,17 +77,32 @@ func NewEngine(st *store.Store, cfg Config) (*Engine, error) {
 		}
 		return "", false
 	})
+	ttl := cfg.SessionTTL
+	if ttl == 0 {
+		ttl = 30 * time.Minute
+	}
+	if ttl > 0 {
+		tracker.SetSessionTTL(ttl)
+	}
 	return &Engine{
 		store:     st,
 		tracker:   tracker,
 		detector:  det,
 		responder: response.NewManager(policy),
+		enforcer:  cfg.Enforcer,
 		host:      host,
 	}, nil
 }
 
-// Host returns the engine host identifier.
-func (e *Engine) Host() string { return e.host }
+// Metrics returns runtime engine counters for /metrics.
+func (e *Engine) Metrics() map[string]int64 {
+	return map[string]int64{
+		"praesul_runtime_events_ingested_total": e.eventsIngested.Load(),
+		"praesul_runtime_alerts_created_total":  e.alertsCreated.Load(),
+		"praesul_runtime_blocks_total":          e.blocked.Load(),
+		"praesul_runtime_enforcements_total":    e.enforced.Load(),
+	}
+}
 
 // Ingest processes a batch of runtime events and returns newly created alerts.
 func (e *Engine) Ingest(ctx context.Context, events []model.Event) ([]model.Alert, error) {
@@ -81,6 +111,7 @@ func (e *Engine) Ingest(ctx context.Context, events []model.Event) ([]model.Aler
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.eventsIngested.Add(int64(len(events)))
 
 	var processed []model.Event
 	var alerts []model.Alert
@@ -158,6 +189,7 @@ func (e *Engine) Ingest(ctx context.Context, events []model.Event) ([]model.Aler
 				return alerts, err
 			}
 			alerts = append(alerts, stored)
+			e.alertsCreated.Add(1)
 
 			findings = append(findings, model.Finding{
 				ID:          model.NewID("finding"),
@@ -189,6 +221,7 @@ func (e *Engine) Ingest(ctx context.Context, events []model.Event) ([]model.Aler
 				}
 			}
 			if decision.Blocked {
+				e.blocked.Add(1)
 				denyEv := model.Event{
 					ID:        model.NewID("evt"),
 					SessionID: ev.SessionID,
@@ -205,11 +238,39 @@ func (e *Engine) Ingest(ctx context.Context, events []model.Event) ([]model.Aler
 				}
 				processed = append(processed, denyEv)
 				appendEvidence(denyEv)
+				if e.enforcer != nil {
+					result, eerr := e.enforcer.Enforce(ctx, alert, ev)
+					enforceEv := model.Event{
+						ID:        model.NewID("evt"),
+						SessionID: ev.SessionID,
+						AgentID:   ev.AgentID,
+						Host:      ev.Host,
+						Kind:      "policy.enforce",
+						Timestamp: time.Now().UTC(),
+						PID:       ev.PID,
+						RootPID:   ev.RootPID,
+						Data: map[string]any{
+							"rule_id": t.Rule.ID, "alert_id": stored.ID, "action": "enforce",
+							"target": targetFor(ev),
+						},
+					}
+					if eerr != nil {
+						enforceEv.Data["error"] = eerr.Error()
+					} else {
+						enforceEv.Data["result"] = result
+						e.enforced.Add(1)
+					}
+					processed = append(processed, enforceEv)
+					appendEvidence(enforceEv)
+				}
 			}
 		}
 		appendEvidence(ev)
 	}
 
+	for _, sess := range e.tracker.CloseStale(time.Now().UTC()) {
+		sessionUpdates[sess.ID] = sess
+	}
 	if len(processed) > 0 {
 		if err := e.store.AddEvents(processed); err != nil {
 			return alerts, err

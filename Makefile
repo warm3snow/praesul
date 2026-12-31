@@ -2,7 +2,7 @@ VERSION ?= 0.4.0
 LDFLAGS := -s -w -X github.com/warm3snow/praesul/pkg/version.Version=$(VERSION)
 BIN := bin
 
-.PHONY: all build test vet fmt clean ebpf docker
+.PHONY: all build test bench baseline-linux vet fmt clean ebpf docker
 
 all: build
 
@@ -14,6 +14,12 @@ build:
 
 test:
 	go test ./...
+
+bench:
+	go test -run '^$$' -bench . -benchmem ./pkg/preflight ./pkg/runtime ./pkg/runtime/tap ./pkg/runtime/agent ./pkg/runtime/detect
+
+baseline-linux:
+	./scripts/baseline.sh
 
 vet:
 	go vet ./...

@@ -13,12 +13,6 @@ import (
 // EventFunc receives collected events.
 type EventFunc func(model.Event)
 
-// Collector is a long-running event source.
-type Collector interface {
-	Name() string
-	Start(ctx context.Context, emit EventFunc) error
-}
-
 // ProcessInfo is a point-in-time process snapshot entry.
 type ProcessInfo struct {
 	PID     int    `json:"pid"`
@@ -46,8 +40,6 @@ type ProcessCollector struct {
 func NewProcessCollector(interval time.Duration) *ProcessCollector {
 	return &ProcessCollector{Source: DefaultSource(), Interval: interval}
 }
-
-func (c *ProcessCollector) Name() string { return "proc" }
 
 // Start polls the process table until the context is canceled.
 func (c *ProcessCollector) Start(ctx context.Context, emit EventFunc) error {

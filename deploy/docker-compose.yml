@@ -3,7 +3,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    command: ["serve", "--listen", ":8080", "--data", "/data/praesul-data.json"]
+    command: ["serve", "--listen", ":8080", "--db", "/data/praesul.db"]
     environment:
       PRAESUL_TOKEN: ${PRAESUL_TOKEN:-}
     ports:
@@ -17,7 +17,7 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
     entrypoint: ["praesul-preflight"]
-    command: ["--listen", ":8081", "--data", "/data/preflight.json"]
+    command: ["--listen", ":8081", "--db", "/data/preflight.db"]
     environment:
       PRAESUL_TOKEN: ${PRAESUL_TOKEN:-}
     ports:

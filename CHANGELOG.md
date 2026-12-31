@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.4.1 — Engine production hardening
+
+### Changed
+
+- **Storage**: GORM store supporting SQLite (pure-Go driver, default/in-memory for tests) and PostgreSQL (`postgres://` DSN). Runtime events are batch-inserted idempotently; CLI flags use `--db` / `PRAESUL_DB`.
+- **LLM tap**: responses (including SSE) are streamed to the client chunk by chunk with incremental capture instead of full buffering; response events include latency and byte counts; proxy exposes counters.
+- **Preflight Engine**: added a bounded async scan worker pool (`Submit` / `?async=true`, queue capacity, per-scan timeout, `ErrQueueFull`), redacts sensitive scan options before persistence/API responses, and exposes queue/scan metrics.
+- **Runtime Engine**: rule `allowlist`, alert dedupe window, idle session TTL reaping, pluggable response enforcer with opt-in `--enforce-process freeze|kill` (`policy.enforce` events), and engine counters on `/metrics`.
+- **Runtime Agent**: disk-backed FIFO spool with bounded batches for undelivered events when core is unreachable, replayed on recovery (`--spool-dir`, `--spool-max-files`).
+- `/healthz` now pings the store and returns 503 when degraded; `/metrics` includes `praesul_preflight_*` and `praesul_runtime_*` series.
+
 ## v0.4.0 — Praesul
 
 Repository renamed from ShadowLens to **Praesul** and rebuilt from scratch in Go around two engines.
@@ -24,7 +35,7 @@ Repository renamed from ShadowLens to **Praesul** and rebuilt from scratch in Go
   - Per-session SHA-256 hash-chained evidence packages with verification.
   - Runtime inventory aggregation for registered and shadow agents.
 - **Core** (`pkg/core/api`, `pkg/store`, `pkg/model`):
-  - Unified data model and file-backed/memory store.
+  - Unified data model and store.
   - HTTP API for agents, versions, preflight scans/SARIF, passports, findings, runtime ingest, sessions, events, alerts, approvals, evidence, inventory, `/healthz`, `/metrics`, `/api/v1/info`.
   - Optional bearer-token auth and Prometheus-style metrics.
 - Binaries: `praesul` (all-in-one + CLI), `praesul-preflight`, `praesul-runtime`.
@@ -33,8 +44,3 @@ Repository renamed from ShadowLens to **Praesul** and rebuilt from scratch in Go
 ### Changed
 
 - Project renamed to Praesul; module path `github.com/warm3snow/praesul`; git history rebuilt.
-- Product focus narrowed to the two engines and their shared control plane; previous console/site/eBPF-only agent code removed.
-
-### Notes
-
-- The file store and LLM tap buffering are MVP trade-offs; see `docs/architecture.md` for limits and roadmap.

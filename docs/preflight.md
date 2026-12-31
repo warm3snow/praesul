@@ -17,11 +17,15 @@ Flags:
 | `--kind` | Scanner module. `bundle` selects modules from the target type: URL → agent+model+infra, directory → mcp+skill, `.json` → mcp |
 | `--target` | Config file, source/skill directory, or HTTP(S) URL |
 | `--agent-id`, `--agent-version` | Bind the scan to a registered agent/version (issues an Agent Passport) |
-| `--data` | Optional store file to persist runs/findings/passports |
+| `--db` | Optional storage DSN (SQLite path or `postgres://` URL) to persist runs/findings/passports |
 | `--admission-policy` | YAML admission policy (default: reject on critical, conditional on high, max score 40) |
 | `--format` | `json` (default) or `sarif` |
 | `--fail-on` | Exit non-zero on `reject` (default), `conditional`, or `none` |
 | `-option key=value` | Scanner option, repeatable (e.g. `-option model=gpt-4o -option api_key=...`) |
+
+## Async scans and limits
+
+`POST /api/v1/preflight/scans?async=true` (and `/agents/{id}/preflight?async=true`) queues a scan and returns `202` with the queued `ScanRun`; poll `GET /api/v1/preflight/scans/{id}` for status/findings. The engine runs a bounded worker pool (`--scan-workers`, default 2; `--scan-queue`, default 64) with a per-scan timeout (`--scan-timeout`, default 5m). A full queue returns `503` and records a failed run. Credentials in scan `options` (api_key, token, secret, password, authorization, cookie, credential) are redacted to `***` before the `ScanRun` is persisted or returned.
 
 ## Agent Red Team (`kind=agent`)
 
