@@ -47,5 +47,5 @@ Notes:
 - `BenchmarkTapStreaming` includes loopback HTTP overhead and measures the
   complete request/response cycle, not time-to-first-token separately.
 - Live eBPF loading is not included in this baseline; it requires a privileged
-  Linux container (`--privileged` or `CAP_BPF`/`CAP_PERFMON`) and is tested
-  separately.
+  Linux container (`--privileged` or `CAP_BPF`/`CAP_PERFMON`) and separate
+  validation.
