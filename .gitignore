@@ -1,0 +1,8 @@
+/bin/
+/dist/
+*.out
+*.test
+*.json.tmp
+praesul-data*.json
+.DS_Store
+coverage.txt

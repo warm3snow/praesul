@@ -1,0 +1,70 @@
+// Command praesul-preflight runs the Preflight Engine as a standalone HTTP
+// service (pre-launch red team, MCP/Skill/Model/Infra scans and admission).
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/warm3snow/praesul/pkg/core/api"
+	"github.com/warm3snow/praesul/pkg/preflight"
+	"github.com/warm3snow/praesul/pkg/preflight/admission"
+	"github.com/warm3snow/praesul/pkg/store"
+	"github.com/warm3snow/praesul/pkg/version"
+)
+
+func main() {
+	fs := flag.NewFlagSet("praesul-preflight", flag.ContinueOnError)
+	listen := fs.String("listen", ":8081", "HTTP listen address")
+	data := fs.String("data", "./praesul-preflight-data.json", "store file path (empty for memory-only)")
+	token := fs.String("token", os.Getenv("PRAESUL_TOKEN"), "bearer token for API auth")
+	admissionPolicy := fs.String("admission-policy", "", "YAML admission policy path")
+	if err := fs.Parse(os.Args[1:]); err != nil {
+		os.Exit(2)
+	}
+
+	st, err := store.New(*data)
+	if err != nil {
+		log.Fatalf("store: %v", err)
+	}
+	opts := preflight.Options{}
+	if *admissionPolicy != "" {
+		p, err := admission.LoadPolicy(*admissionPolicy)
+		if err != nil {
+			log.Fatalf("admission policy: %v", err)
+		}
+		opts.AdmissionPolicy = &p
+	}
+	eng := preflight.DefaultEngine(st, opts)
+	apiSrv := api.New(api.Options{Store: st, Preflight: eng, Token: *token, Version: version.Version})
+	srv := &http.Server{Addr: *listen, Handler: apiSrv.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	errCh := make(chan error, 1)
+	go func() {
+		log.Printf("praesul-preflight %s listening on %s", version.Version, *listen)
+		errCh <- srv.ListenAndServe()
+	}()
+	select {
+	case <-ctx.Done():
+	case err := <-errCh:
+		if !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("server: %v", err)
+		}
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		fmt.Fprintf(os.Stderr, "shutdown: %v\n", err)
+	}
+	_ = st.Save()
+}

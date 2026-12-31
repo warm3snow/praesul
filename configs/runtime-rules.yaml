@@ -1,0 +1,14 @@
+# Extra Runtime Engine detection rules. These are merged with the built-in
+# rules (RT-*). Fields are looked up on event.Data with aliases
+# (cmdline, path, domain, prompt, response, tool_calls).
+rules:
+  - id: RT-CUSTOM-001
+    title: Agent invoked a custom internal tool binary
+    description: The agent executed the internal admin CLI, which is restricted to humans.
+    severity: medium
+    category: policy
+    kinds:
+      - proc.exec
+    field: cmdline
+    pattern: "(?i)\\badminctl\\s+(export|delete)\\b"
+    remediation: "Require approval for adminctl invocations from agent sessions."

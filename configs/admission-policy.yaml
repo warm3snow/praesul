@@ -1,0 +1,16 @@
+version: v1
+# Admission gate: findings are aggregated into a 0-100 risk score.
+# - reject_on: any finding at these severities rejects the agent version.
+# - conditional_on: these severities require review (conditional pass).
+# - max_risk_score: if the score exceeds this threshold the verdict is conditional.
+reject_on:
+  - critical
+conditional_on:
+  - high
+max_risk_score: 40
+weights:
+  critical: 50
+  high: 20
+  medium: 8
+  low: 3
+  info: 1

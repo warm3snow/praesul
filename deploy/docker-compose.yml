@@ -1,0 +1,45 @@
+services:
+  core:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command: ["serve", "--listen", ":8080", "--data", "/data/praesul-data.json"]
+    environment:
+      PRAESUL_TOKEN: ${PRAESUL_TOKEN:-}
+    ports:
+      - "8080:8080"
+    volumes:
+      - praesul-core:/data
+
+  # Standalone Preflight Engine (pre-launch scans and passports).
+  preflight:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    entrypoint: ["praesul-preflight"]
+    command: ["--listen", ":8081", "--data", "/data/preflight.json"]
+    environment:
+      PRAESUL_TOKEN: ${PRAESUL_TOKEN:-}
+    ports:
+      - "8081:8081"
+    volumes:
+      - praesul-preflight:/data
+
+  # Runtime Engine agent forwarding events to core. For host-level visibility
+  # (eBPF or host /proc), deploy praesul-runtime directly on the host.
+  runtime:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    entrypoint: ["praesul-runtime"]
+    command: ["--core-url", "http://core:8080", "--collect", "--tap", ":8088"]
+    environment:
+      PRAESUL_TOKEN: ${PRAESUL_TOKEN:-}
+    ports:
+      - "8088:8088"
+    depends_on:
+      - core
+
+volumes:
+  praesul-core:
+  praesul-preflight:

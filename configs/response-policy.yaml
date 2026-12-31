@@ -1,0 +1,7 @@
+# Runtime response policy.
+# mode: observe (default) records alerts and opens HITL approvals, never blocks.
+# mode: enforce additionally marks alerts at block_severities as blocked.
+mode: observe
+hitl_severities:
+  - critical
+block_severities: []
