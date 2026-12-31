@@ -10,6 +10,7 @@
 - **Runtime Engine**: rule `allowlist`, alert dedupe window, idle session TTL reaping, pluggable response enforcer with opt-in `--enforce-process freeze|kill` (`policy.enforce` events), and engine counters on `/metrics`.
 - **Runtime Agent**: disk-backed FIFO spool with bounded batches for undelivered events when core is unreachable, replayed on recovery (`--spool-dir`, `--spool-max-files`).
 - `/healthz` now pings the store and returns 503 when degraded; `/metrics` includes `praesul_preflight_*` and `praesul_runtime_*` series.
+- Added Linux baseline benchmarks and `scripts/baseline.sh`; recorded results in `docs/baseline.md`.
 
 ## v0.4.0 — Praesul
 

@@ -12,7 +12,7 @@ docker run --rm \
   -w /src \
   -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" \
   "$IMAGE" \
-  bash -lc '
+  bash -c '
     set -euo pipefail
     echo "== environment =="
     go version

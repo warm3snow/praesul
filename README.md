@@ -177,6 +177,7 @@ Auth: when `--token` (or `PRAESUL_TOKEN`) is set, `/api/v1/*` requires `Authoriz
 - `deploy/docker-compose.yml` — core + standalone preflight + runtime agent demo.
 - `pkg/runtime/collector/ebpf/` — eBPF C source, Dockerfile, build script, prebuilt object.
 - `.github/workflows/ci.yml` — vet, test, macOS/Linux build.
+- `scripts/baseline.sh` / `make baseline-linux` — Linux container functional tests and engine benchmarks; results in `docs/baseline.md`.
 
 ## Design notes and positioning
 
